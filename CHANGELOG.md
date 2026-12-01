@@ -6,6 +6,8 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-01
+
 ### Added
 
 - **cuda:** `peer::readiness` builds a `P2pReport` of what CUDA, NVML and
