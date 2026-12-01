@@ -6,10 +6,17 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
-An audit of the hand-written FFI in the Level Zero, TPU (PJRT), Neuron and
-QNN crates against the vendors' published headers. None of these backends
-can run on a CI host, so every value, struct offset and prototype is now
-pinned by a `header_values` test.
+## [3.0.2] - 2026-12-01
+
+An audit of the hand-written FFI in the Level Zero, TPU (PJRT), Neuron, QNN
+and D3D12 crates against the vendors' published headers. None of the first
+four can run on a CI host, so every value, struct offset and prototype is
+now pinned by a `header_values` test. D3D12 matched its headers exactly;
+its values, struct layouts, IIDs and COM vtable slots are now pinned too.
+
+Released as a patch although some public items change shape
+(`ZeDeviceProperties::flags`, the QNN interface table, the Neuron
+tensor-set destructor): each corrects a binding that could only misbehave.
 
 ### Fixed
 
