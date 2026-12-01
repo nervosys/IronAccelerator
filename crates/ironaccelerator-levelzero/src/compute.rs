@@ -105,6 +105,12 @@ impl Context {
     }
 }
 
+/// `ze_device_mem_alloc_desc_t::ordinal` for allocations: the device's first
+/// local memory. This indexes the regions reported by
+/// `zeDeviceGetMemoryProperties`, an index space separate from command-queue
+/// groups; every device reports at least one, so 0 is always valid.
+const DEVICE_MEMORY_ORDINAL: u32 = 0;
+
 impl Context {
     /// Allocate `size` bytes of device-local memory on this context's
     /// device. Returned pointer is an unmapped USM address valid for
@@ -114,7 +120,7 @@ impl Context {
             stype: ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC,
             p_next: core::ptr::null(),
             flags: 0,
-            ordinal: self.queue_ordinal,
+            ordinal: DEVICE_MEMORY_ORDINAL,
         };
         let mut ptr: *mut c_void = core::ptr::null_mut();
         unsafe {
@@ -144,7 +150,7 @@ impl Context {
             stype: ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC,
             p_next: core::ptr::null(),
             flags: 0,
-            ordinal: self.queue_ordinal,
+            ordinal: DEVICE_MEMORY_ORDINAL,
         };
         let hdesc = ZeHostMemAllocDesc {
             stype: ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC,
