@@ -6,9 +6,16 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-01
+
 An audit of the hand-written ROCm FFI values against the HIP, hipBLAS-common,
 hipBLASLt, hiprtc and RCCL headers. Several enums carried CUDA's numbers,
 which HIP does not share.
+
+Released as a patch although two items change shape (the removed
+`HipblasLtMatmulDescAttr::{ComputeType, ScaleType}` variants and the
+`HipblasLtMatmulAlgo` fields): both could only ever select the wrong
+attribute or misread library output.
 
 ### Fixed
 
