@@ -6,6 +6,16 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-01
+
+### Fixed
+
+- **levelzero:** device and shared allocations passed the command-queue
+  group ordinal as `ze_device_mem_alloc_desc_t::ordinal`, which indexes the
+  device's memory regions (`zeDeviceGetMemoryProperties`) — a separate index
+  space. Both were 0, so behaviour is unchanged today; allocations now name
+  memory region 0 explicitly.
+
 ## [3.1.0] - 2026-12-01
 
 ### Added
