@@ -40,6 +40,7 @@
 //! | call cuBLASLt / cuDNN / cuFFT / NCCL       | the matching `blas`/`cudnn`/`fft`/`nccl` module              |
 //! | read GPU temperature / power / clocks      | [`nvml::NvmlDevice`] (via [`nvml::NvmlDevice::from_cuda`])   |
 //! | lock clocks / cap power / toggle ECC       | [`nvml::NvmlDevice`] `set_*` methods (root/admin only)       |
+//! | check multi-GPU P2P / NCCL readiness      | [`peer::readiness`], [`peer::bandwidth`]                     |
 //! | share memory across processes / with a NIC | [`interop`] (IPC, VMM shareable handles, dma-buf)            |
 //! | use managed (unified) memory               | [`managed::ManagedBuf`]                                      |
 //! | drop down to raw FFI                       | [`sys`] (re-exports [`iron_cuda_sys`])                       |

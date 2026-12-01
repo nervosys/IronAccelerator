@@ -4,6 +4,18 @@
 //! performs the classic `ncclGroupStart` / per-rank `ncclCommInitRank` /
 //! `ncclGroupEnd` dance. Multi-process init goes through
 //! [`CommGroup::from_rank`] with a shared [`Id`].
+//!
+//! # Peer-to-peer transport
+//!
+//! NCCL picks its intra-node transport itself. By default it uses P2P only
+//! for GPU pairs under a common PCIe switch; pairs whose path crosses the CPU
+//! (`nvidia-smi topo -m` level `NODE` or `SYS`) silently fall back to shared
+//! memory unless the process runs with `NCCL_P2P_LEVEL=SYS`. NCCL also keeps
+//! persistent peer mappings, which need a BAR1 aperture that covers the
+//! framebuffer: with a 256 MiB BAR1 the first collective can hang even though
+//! `cuMemcpyPeer` works. [`crate::peer::readiness`] reports both conditions
+//! (and P2P blocked by the driver, and a translated-mode IOMMU) before you
+//! build a [`CommGroup`]. This module never sets `NCCL_*` variables.
 
 use crate::drv::{Device, DeviceBuf, Repr};
 use iron_cuda_sys::nccl as sys;

@@ -6,6 +6,27 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **cuda:** `peer::readiness` builds a `P2pReport` of what CUDA, NVML and
+  (on Linux) the kernel say about multi-GPU P2P: framebuffer and BAR1 size
+  per device; CUDA link attributes, NVML read / write / atomics status and
+  NVML topology level per pair; the driver's active `NVreg_RegistryDwords`.
+  Its `P2pFinding`s name the failure modes only visible from userspace: P2P
+  blocked by the driver (on GeForce, with the known remedies), a BAR1
+  smaller than the framebuffer (persistent peer mappings such as NCCL's will
+  not fit; enable Resizable BAR), P2P pairs whose path crosses the CPU
+  (NCCL needs `NCCL_P2P_LEVEL=SYS`), a translated-mode IOMMU (`iommu=pt`),
+  and P2P-related registry overrides. Report only: nothing is enabled,
+  written or reloaded.
+- **cuda:** `peer::bandwidth` times `cuMemcpyPeerAsync` between two devices
+  (unidirectional, optionally bidirectional) and reports whether the copies
+  went direct or were staged through host memory. `peer::is_enabled` probes
+  whether peer access is currently enabled, leaving it as it was.
+- **cuda:** `nvml::NvmlDevice::topology_common_ancestor`
+  (`nvmlDeviceGetTopologyCommonAncestor`, Linux only; not-supported
+  elsewhere) and the `TopologyLevel` codes, pinned against `nvml.h`.
+
 ## [3.0.2] - 2026-12-01
 
 An audit of the hand-written FFI in the Level Zero, TPU (PJRT), Neuron, QNN

@@ -18,6 +18,8 @@ driver reports it unsupported on the test machine (Windows 11, 2× RTX 3090 Ti)
 |---|---|---|
 | CUDA driver API, cuBLAS / cuBLASLt / cuDNN / cuFFT / cuRAND / cuSPARSE / cuSOLVER / NCCL / NVRTC, VMM, graphs, streams, events, multi-context | `drv`, `blas`, `cudnn`, `fft`, `rng`, `cusparse`, `cusolver`, `cutensor`, `nccl`, `kernel`, `advanced`, `graph` | ✓ |
 | PCIe / NVLink P2P | `peer::link_topology` (access, native atomics, perf rank via `cuDeviceGetP2PAttribute`), `peer::enable` / `disable`, NVML `p2p_status` per capability | ✓ (GeForce P2P is disabled by the stock driver) |
+| P2P readiness diagnostics (BAR1 vs framebuffer, driver P2P policy, PCIe / NUMA path, IOMMU mode, P2P registry keys) | `peer::readiness` → `P2pReport` with typed `P2pFinding`s: P2P blocked by the driver, BAR1 too small for persistent peer mappings (NCCL), pairs crossing the CPU (`NCCL_P2P_LEVEL=SYS`), translated-mode IOMMU (`iommu=pt`), active `NVreg_RegistryDwords` P2P keys. NVML topology via `NvmlDevice::topology_common_ancestor`. Report only; changes nothing. | ✓ (topology, IOMMU and registry: platform — Linux only) |
+| Peer copy bandwidth | `peer::bandwidth` — timed `cuMemcpyPeerAsync`, unidirectional and bidirectional, reporting whether the copy went direct or was staged through host | ✓ (staged ~4.5 GB/s on the test machine) |
 | GPUDirect RDMA / `nvidia-peermem` | `interop`: exportable VMM allocations with `gpu_direct_rdma_capable`, pointer attributes + `SYNC_MEMOPS`, `flush_gpu_direct_rdma_writes`, RDMA device-attribute probe | ✓ (platform) |
 | `dma-buf` / P2PDMA export | `interop::dma_buf_fd` (`cuMemGetHandleForAddressRange`) | ✓ (platform: Linux only) |
 | CUDA IPC, multi-process | `interop`: IPC memory and event handles; POSIX-fd / Win32 NT / fabric shareable handles with import / retain | ✓ |
@@ -51,4 +53,10 @@ userspace library can provide them, and IronAccelerator does not try:
   `nvdriver` (or another driver that lifts these) installed, IronAccelerator
   picks up the result automatically: `peer::link_topology`, NVML clocks and
   `nvenc` caps report whatever the kernel driver exposes.
+  The same holds for GeForce P2P unlocked by the
+  [QuixiAI open-gpu-kernel-modules fork](https://github.com/QuixiAI/open-gpu-kernel-modules)
+  (BAR1 P2P) or by the stock driver with the registry keys documented by
+  [rtx-p2p](https://github.com/kacper-daftcode/rtx-p2p): `peer::readiness`
+  reports the pairs as P2P-capable and checks that BAR1 is large enough,
+  that NCCL will use the path, and that the IOMMU is in passthrough.
 - vGPU / GRID licence enforcement bypass — not provided at any layer.

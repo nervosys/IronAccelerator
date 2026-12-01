@@ -41,9 +41,10 @@ use std::sync::OnceLock;
 pub use sys::{
     nvmlClockId_t as ClockId, nvmlClockType_t as ClockType, nvmlComputeMode_t as ComputeMode,
     nvmlEccCounterType_t as EccCounterType, nvmlGpuP2PCapsIndex_t as P2pCap,
-    nvmlGpuP2PStatus_t as P2pStatus, nvmlMemoryErrorType_t as MemoryErrorType,
-    nvmlMemoryLocation_t as MemoryLocation, nvmlNvLinkCapability_t as NvLinkCapability,
-    nvmlPcieUtilCounter_t as PcieCounter, nvmlPstates_t as PState, nvmlReturn_t as NvmlReturn,
+    nvmlGpuP2PStatus_t as P2pStatus, nvmlGpuTopologyLevel_t as TopologyLevel,
+    nvmlMemoryErrorType_t as MemoryErrorType, nvmlMemoryLocation_t as MemoryLocation,
+    nvmlNvLinkCapability_t as NvLinkCapability, nvmlPcieUtilCounter_t as PcieCounter,
+    nvmlPstates_t as PState, nvmlReturn_t as NvmlReturn,
     nvmlTemperatureThresholds_t as TemperatureThreshold,
 };
 
@@ -1250,6 +1251,27 @@ impl NvmlDevice {
             )?;
         }
         Ok(s)
+    }
+
+    /// The closest common ancestor on the PCIe/NUMA path between this device
+    /// and `other` (`nvmlDeviceGetTopologyCommonAncestor`) — the level
+    /// `nvidia-smi topo -m` prints as `PIX` / `PXB` / `PHB` / `NODE` / `SYS`.
+    ///
+    /// NVML documents the call as Linux-only. Elsewhere this returns an
+    /// `NVML_ERROR_NOT_SUPPORTED` error without calling into the driver, so
+    /// [`NvmlError::is_not_supported`] is `true`; so it is when the driver
+    /// does not export the entry point.
+    pub fn topology_common_ancestor(&self, other: &NvmlDevice) -> Result<TopologyLevel> {
+        const OP: &str = "nvmlDeviceGetTopologyCommonAncestor";
+        let g = opt!(self.f, nvmlDeviceGetTopologyCommonAncestor);
+        if !cfg!(target_os = "linux") {
+            return Err(nvml_err(self.f, OP, NvmlReturn::ErrorNotSupported));
+        }
+        let mut level = TopologyLevel::System;
+        unsafe {
+            check(self.f, OP, g(self.handle, other.handle, &mut level))?;
+        }
+        Ok(level)
     }
 
     // ── Modes and processes ─────────────────────────────────────────────────

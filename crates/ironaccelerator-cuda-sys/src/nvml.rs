@@ -200,6 +200,26 @@ ffi_code! {
 }
 
 ffi_code! {
+    /// `nvmlGpuTopologyLevel_t` (`enum nvmlGpuLevel_enum`), the path between
+    /// two GPUs as `nvmlDeviceGetTopologyCommonAncestor` writes it. The values
+    /// are spaced by 10 in the header; `NVML_TOPOLOGY_CPU` is the older name
+    /// of `Node`.
+    pub struct nvmlGpuTopologyLevel_t {
+        Internal = 0,
+        Single = 10,
+        Multiple = 20,
+        HostBridge = 30,
+        Node = 40,
+        System = 50,
+    }
+}
+
+impl nvmlGpuTopologyLevel_t {
+    /// `#define NVML_TOPOLOGY_CPU NVML_TOPOLOGY_NODE`.
+    pub const Cpu: Self = Self::Node;
+}
+
+ffi_code! {
     /// `nvmlComputeMode_t`.
     pub struct nvmlComputeMode_t {
         Default = 0,
@@ -532,6 +552,9 @@ pub struct NvmlFns {
         Option<unsafe extern "C" fn(Dev, c_uint, nvmlNvLinkCapability_t, *mut c_uint) -> R>,
     pub nvmlDeviceGetP2PStatus:
         Option<unsafe extern "C" fn(Dev, Dev, nvmlGpuP2PCapsIndex_t, *mut nvmlGpuP2PStatus_t) -> R>,
+    /// Linux only, per the header.
+    pub nvmlDeviceGetTopologyCommonAncestor:
+        Option<unsafe extern "C" fn(Dev, Dev, *mut nvmlGpuTopologyLevel_t) -> R>,
 
     // Modes and processes.
     pub nvmlDeviceGetMigMode: Option<unsafe extern "C" fn(Dev, *mut c_uint, *mut c_uint) -> R>,
@@ -647,6 +670,7 @@ static FNS: LazyLock<Result<NvmlFns, LoadError>> = LazyLock::new(|| {
             nvmlDeviceGetNvLinkRemotePciInfo_v2: opt!(nvmlDeviceGetNvLinkRemotePciInfo_v2),
             nvmlDeviceGetNvLinkCapability: opt!(nvmlDeviceGetNvLinkCapability),
             nvmlDeviceGetP2PStatus: opt!(nvmlDeviceGetP2PStatus),
+            nvmlDeviceGetTopologyCommonAncestor: opt!(nvmlDeviceGetTopologyCommonAncestor),
 
             nvmlDeviceGetMigMode: opt!(nvmlDeviceGetMigMode),
             nvmlDeviceGetComputeMode: opt!(nvmlDeviceGetComputeMode),
@@ -765,6 +789,7 @@ mod layout {
         assert_eq!(size_of::<nvmlEnableState_t>(), 4);
         assert_eq!(size_of::<nvmlPstates_t>(), 4);
         assert_eq!(size_of::<nvmlGpuP2PStatus_t>(), 4);
+        assert_eq!(size_of::<nvmlGpuTopologyLevel_t>(), 4);
         assert_eq!(size_of::<nvmlComputeMode_t>(), 4);
         assert_eq!(size_of::<nvmlTemperatureSensors_t>(), 4);
         assert_eq!(size_of::<nvmlClockType_t>(), 4);
@@ -798,6 +823,13 @@ mod header_values {
         assert_eq!(nvmlGpuP2PStatus_t::ChipsetNotSupported.raw(), 1);
         assert_eq!(nvmlGpuP2PStatus_t::NotSupported.raw(), 5);
         assert_eq!(nvmlGpuP2PStatus_t::Unknown.raw(), 6);
+        assert_eq!(nvmlGpuTopologyLevel_t::Internal.raw(), 0);
+        assert_eq!(nvmlGpuTopologyLevel_t::Single.raw(), 10);
+        assert_eq!(nvmlGpuTopologyLevel_t::Multiple.raw(), 20);
+        assert_eq!(nvmlGpuTopologyLevel_t::HostBridge.raw(), 30);
+        assert_eq!(nvmlGpuTopologyLevel_t::Node.raw(), 40);
+        assert_eq!(nvmlGpuTopologyLevel_t::System.raw(), 50);
+        assert_eq!(nvmlGpuTopologyLevel_t::Cpu, nvmlGpuTopologyLevel_t::Node);
         assert_eq!(nvmlComputeMode_t::ExclusiveProcess.raw(), 3);
         assert_eq!(nvmlEnableState_t::FeatureEnabled.raw(), 1);
         assert_eq!(nvmlTemperatureSensors_t::GpuMax.raw(), 1);
