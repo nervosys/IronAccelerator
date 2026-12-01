@@ -21,6 +21,7 @@ ffi_code! {
         InvalidArgument = 4,
         InvalidUsage = 5,
         RemoteError = 6,
+        InProgress = 7,
     }
 }
 impl RcclResult {
@@ -51,6 +52,8 @@ pub enum RcclDataType {
     F32 = 7,
     F64 = 8,
     BF16 = 9,
+    F8E4M3 = 10,
+    F8E5M2 = 11,
 }
 
 #[repr(u32)]

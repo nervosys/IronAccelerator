@@ -33,16 +33,25 @@ unsafe impl Sync for HipblasLtMatmulPreference {}
 
 pub use crate::hipblas::{HipblasDataType, HipblasOp, HipblasStatus};
 
+/// `hipblasComputeType_t` (`hipblas-common.h`).
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
 pub enum HipblasComputeType {
-    F32 = 68,
-    F32FastF16 = 0,
-    F32FastBF16 = 1,
-    F32FastTF32 = 2,
-    F16 = 64,
-    F64 = 70,
-    I32 = 72,
+    F16 = 0,
+    F16Pedantic = 1,
+    F32 = 2,
+    F32Pedantic = 3,
+    F32FastF16 = 4,
+    F32FastBF16 = 5,
+    F32FastTF32 = 6,
+    F64 = 7,
+    F64Pedantic = 8,
+    I32 = 9,
+    I32Pedantic = 10,
+    F32Fast8fFnuz = 100,
+    F32Fast8bfFnuz = 101,
+    F32Fast8f8bfFnuz = 102,
+    F32Fast8bf8fFnuz = 103,
 }
 
 #[repr(u32)]
@@ -56,6 +65,9 @@ pub enum HipblasLtEpilogue {
     GeluBias = 36,
 }
 
+/// `hipblasLtMatmulDescAttributes_t` (`hipblaslt.h`). The compute and
+/// scale types are fixed at `hipblasLtMatmulDescCreate`; there is no
+/// attribute for them.
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
 pub enum HipblasLtMatmulDescAttr {
@@ -63,25 +75,30 @@ pub enum HipblasLtMatmulDescAttr {
     TransB = 1,
     Epilogue = 2,
     BiasPointer = 3,
-    ScaleA = 4,
-    ScaleB = 5,
-    ScaleC = 6,
-    ScaleD = 7,
-    AmaxD = 8,
-    ComputeType = 9,
-    ScaleType = 10,
+    BiasDataType = 4,
+    ScaleA = 5,
+    ScaleB = 6,
+    ScaleC = 7,
+    ScaleD = 8,
+    EpilogueAuxScalePointer = 9,
+    EpilogueAuxPointer = 10,
+    EpilogueAuxLd = 11,
+    EpilogueAuxBatchStride = 12,
+    PointerMode = 13,
+    AmaxD = 14,
 }
 
+/// `hipblasLtMatrixLayoutAttribute_t` (`hipblaslt.h`).
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
 pub enum HipblasLtMatrixLayoutAttr {
-    Type = 0,
-    Order = 1,
-    Rows = 2,
-    Cols = 3,
-    Ld = 4,
-    BatchCount = 5,
-    StridedBatchOffset = 6,
+    BatchCount = 0,
+    StridedBatchOffset = 1,
+    Type = 2,
+    Order = 3,
+    Rows = 4,
+    Cols = 5,
+    Ld = 6,
 }
 
 #[repr(u32)]
@@ -91,12 +108,15 @@ pub enum HipblasLtMatmulPreferenceAttr {
     MaxWorkspaceBytes = 1,
 }
 
+/// `hipblasLtMatmulAlgo_t` (`hipblaslt.h`): 24 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct HipblasLtMatmulAlgo {
-    pub data: [u64; 8],
+    pub data: [u8; 16],
+    pub max_workspace_bytes: usize,
 }
 
+/// `hipblasLtMatmulHeuristicResult_t` (`hipblaslt.h`): 56 bytes.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct HipblasLtMatmulHeuristicResult {

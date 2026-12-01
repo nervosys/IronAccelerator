@@ -6,6 +6,44 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+An audit of the hand-written ROCm FFI values against the HIP, hipBLAS-common,
+hipBLASLt, hiprtc and RCCL headers. Several enums carried CUDA's numbers,
+which HIP does not share.
+
+### Fixed
+
+- **rocm-sys:** `HipDeviceAttribute` — every value except
+  `ComputeCapabilityMajor` was CUDA's `CUdevice_attribute` number; HIP's
+  `hipDeviceAttribute_t` is numbered differently (e.g. `WarpSize` is 87, not
+  10; `ComputeCapabilityMinor` is 61, not 24). `Device::attribute` queried
+  the wrong attribute for all of them, including the minor half of
+  `compute_capability()`.
+- **rocm-sys:** `HipblasStatus` — codes after `NotInitialized` were cuBLAS's
+  (3, 7, 11, 13, …); hipBLAS numbers them 2–11 consecutively. Errors were
+  decoded as the wrong status or as unknown.
+- **rocm-sys:** `HipblasComputeType` — all values were wrong (`F32` was 68,
+  is 2; `F16` was 64, is 0), so `MatmulDesc::new` requested a different
+  compute type. Added the pedantic and FP8 FNUZ compute types.
+- **rocm-sys:** `HipblasLtMatmulDescAttr` — `ScaleA`/`B`/`C`/`D` were one off
+  (setting the A scale pointer set `BIAS_DATA_TYPE`), `AmaxD` was 8 (is 14).
+  Removed `ComputeType` and `ScaleType`, which are not hipBLASLt attributes
+  (their values selected the epilogue-aux attributes); added `BiasDataType`,
+  the epilogue-aux attributes and `PointerMode`.
+- **rocm-sys:** `HipblasLtMatrixLayoutAttr` — the header order is
+  `BatchCount`, `StridedBatchOffset`, `Type`, `Order`, `Rows`, `Cols`, `Ld`
+  (0–6); `BatchCount` and `StridedBatchOffset` were 5 and 6.
+- **rocm-sys:** `HipblasLtMatmulAlgo` is 24 bytes (`data: [u8; 16]`,
+  `max_workspace_bytes: usize`), not 64, so `HipblasLtMatmulHeuristicResult`
+  is 56 bytes, not 96: every heuristic result after the first was misread.
+
+### Added
+
+- **rocm-sys:** `HipResult::ErrorIllegalAddress`, `HiprtcResult::Linking`,
+  `RcclResult::InProgress`, `RcclDataType::{F8E4M3, F8E5M2}`,
+  `HipblasDataType::{R8F_E4M3_FNUZ, R8F_E5M2_FNUZ}` (MI300's native FP8).
+- **rocm-sys:** `tests/header_values.rs` pins every corrected value and the
+  hipBLASLt struct layouts.
+
 ## [3.0.0] - 2026-11-30
 
 A soundness release. Every FFI function in the `-sys` crates returned its

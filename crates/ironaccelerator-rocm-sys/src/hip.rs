@@ -56,6 +56,7 @@ ffi_code! {
         ErrorInvalidHandle = 400,
         ErrorNotFound = 500,
         ErrorNotReady = 600,
+        ErrorIllegalAddress = 700,
         ErrorLaunchFailure = 719,
         ErrorUnknown = 999,
     }
@@ -78,32 +79,35 @@ impl HipResult {
 
 // ── attribute / flag enums ──────────────────────────────────────────────────
 
+/// `hipDeviceAttribute_t` (HIP `hip_runtime_api.h`). HIP numbers these
+/// independently of CUDA's `CUdevice_attribute` — the values are *not*
+/// interchangeable.
 #[repr(i32)]
 #[derive(Debug, Clone, Copy)]
 pub enum HipDeviceAttribute {
-    MaxThreadsPerBlock = 0,
-    MaxBlockDimX = 1,
-    MaxBlockDimY = 2,
-    MaxBlockDimZ = 3,
-    MaxGridDimX = 4,
-    MaxGridDimY = 5,
-    MaxGridDimZ = 6,
-    MaxSharedMemoryPerBlock = 8,
-    WarpSize = 10,
-    MaxRegistersPerBlock = 12,
-    ClockRate = 13,
-    MultiprocessorCount = 16,
+    ClockRate = 5,
+    ConcurrentKernels = 8,
+    IntegratedDevice = 16,
+    L2CacheSize = 19,
     ComputeCapabilityMajor = 23,
-    ComputeCapabilityMinor = 24,
-    ConcurrentKernels = 31,
-    PciBusId = 33,
-    PciDeviceId = 34,
-    MaxThreadsPerMultiProcessor = 39,
-    MemoryClockRate = 36,
-    MemoryBusWidth = 37,
-    L2CacheSize = 38,
-    ManagedMemory = 83,
-    IntegratedDevice = 18,
+    ManagedMemory = 24,
+    MaxBlockDimX = 26,
+    MaxBlockDimY = 27,
+    MaxBlockDimZ = 28,
+    MaxGridDimX = 29,
+    MaxGridDimY = 30,
+    MaxGridDimZ = 31,
+    MaxThreadsPerBlock = 56,
+    MaxThreadsPerMultiProcessor = 57,
+    MemoryBusWidth = 59,
+    MemoryClockRate = 60,
+    ComputeCapabilityMinor = 61,
+    MultiprocessorCount = 63,
+    PciBusId = 67,
+    PciDeviceId = 68,
+    MaxRegistersPerBlock = 71,
+    MaxSharedMemoryPerBlock = 74,
+    WarpSize = 87,
 }
 
 #[repr(u32)]

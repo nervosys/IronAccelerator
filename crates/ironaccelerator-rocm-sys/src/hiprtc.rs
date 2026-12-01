@@ -36,6 +36,7 @@ ffi_code! {
         NoLoweredNamesBeforeCompilation = 9,
         NameExpressionNotValid = 10,
         InternalError = 11,
+        Linking = 100,
     }
 }
 

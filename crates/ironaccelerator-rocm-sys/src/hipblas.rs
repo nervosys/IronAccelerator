@@ -15,19 +15,20 @@ unsafe impl Send for HipblasHandle {}
 unsafe impl Sync for HipblasHandle {}
 
 ffi_code! {
+    /// `hipblasStatus_t` (`hipblas-common.h`). Shared by hipBLAS and hipBLASLt.
     pub struct HipblasStatus {
         Success = 0,
         NotInitialized = 1,
-        AllocFailed = 3,
-        InvalidValue = 7,
-        MappingError = 11,
-        ExecutionFailed = 13,
-        InternalError = 14,
-        NotSupported = 15,
-        ArchMismatch = 16,
-        HandleIsNullptr = 17,
-        InvalidEnum = 18,
-        Unknown = 19,
+        AllocFailed = 2,
+        InvalidValue = 3,
+        MappingError = 4,
+        ExecutionFailed = 5,
+        InternalError = 6,
+        NotSupported = 7,
+        ArchMismatch = 8,
+        HandleIsNullptr = 9,
+        InvalidEnum = 10,
+        Unknown = 11,
     }
 }
 impl HipblasStatus {
@@ -53,16 +54,21 @@ pub enum HipblasOp {
     C = 113,
 }
 
+/// `hipDataType` (HIP `library_types.h`).
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
 pub enum HipblasDataType {
-    R16F = 2, // hipR16F
+    R16F = 2,
     R32F = 0,
     R64F = 1,
     R16BF = 14,
     R8I = 3,
     R8F_E4M3 = 28,
     R8F_E5M2 = 29,
+    /// FP8 E4M3 "FNUZ" variant used natively by MI300 (gfx942).
+    R8F_E4M3_FNUZ = 1000,
+    /// FP8 E5M2 "FNUZ" variant used natively by MI300 (gfx942).
+    R8F_E5M2_FNUZ = 1001,
 }
 
 #[allow(clippy::type_complexity)]
