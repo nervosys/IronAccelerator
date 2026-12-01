@@ -29,7 +29,12 @@ pub type ZeDriverHandle = *mut c_void;
 pub type ZeDeviceHandle = *mut c_void;
 
 /// `ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES` value of `ze_structure_type_t`, for `ze_device_properties_t::stype`.
-pub const ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES: u32 = 0x1;
+///
+/// The header marks this deprecated since 1.17 in favour of
+/// `ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2`; the only difference is the unit
+/// of `timerResolution` (nanoseconds here, cycles/s with `_1_2`), which this
+/// crate does not read.
+pub const ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES: u32 = 0x3;
 
 /// `ZE_DEVICE_TYPE_GPU` value of `ze_device_type_t`: integrated or discrete GPU.
 pub const ZE_DEVICE_TYPE_GPU: u32 = 1;
@@ -67,6 +72,9 @@ pub struct ZeDeviceProperties {
     pub vendor_id: u32,
     /// `ze_device_properties_t::deviceId`: PCI device ID.
     pub device_id: u32,
+    /// `ze_device_properties_t::flags`: `ze_device_property_flags_t`
+    /// (`ZE_DEVICE_PROPERTY_FLAG_*` bits).
+    pub flags: u32,
     /// `ze_device_properties_t::subdeviceId`.
     pub subdevice_id: u32,
     /// `ze_device_properties_t::coreClockRate`, in MHz.
@@ -107,19 +115,19 @@ pub type ZeCommandQueueHandle = *mut c_void;
 pub type ZeCommandListHandle = *mut c_void;
 
 /// `ZE_STRUCTURE_TYPE_CONTEXT_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_CONTEXT_DESC: u32 = 0x2;
+pub const ZE_STRUCTURE_TYPE_CONTEXT_DESC: u32 = 0xd;
 /// `ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC: u32 = 0x3;
+pub const ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC: u32 = 0xe;
 /// `ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC: u32 = 0x4;
+pub const ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC: u32 = 0xf;
 /// `ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC: u32 = 0xc;
+pub const ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC: u32 = 0x15;
 /// `ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC: u32 = 0xd;
+pub const ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC: u32 = 0x16;
 /// `ZE_STRUCTURE_TYPE_MODULE_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_MODULE_DESC: u32 = 0xf;
+pub const ZE_STRUCTURE_TYPE_MODULE_DESC: u32 = 0x1b;
 /// `ZE_STRUCTURE_TYPE_KERNEL_DESC` value of `ze_structure_type_t`.
-pub const ZE_STRUCTURE_TYPE_KERNEL_DESC: u32 = 0x10;
+pub const ZE_STRUCTURE_TYPE_KERNEL_DESC: u32 = 0x1d;
 
 /// `ZE_MODULE_FORMAT_IL_SPIRV` value of `ze_module_format_t`: SPIR-V input.
 pub const ZE_MODULE_FORMAT_IL_SPIRV: u32 = 0;

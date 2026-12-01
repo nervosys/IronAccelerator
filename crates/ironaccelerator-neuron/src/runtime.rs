@@ -29,14 +29,24 @@ pub struct Model {
 }
 
 impl Model {
-    /// Load `neff` onto NeuronCores `[start_nc, start_nc + nc_count)`.
-    /// `nc_count = 1` is the typical case for a single-core inference
-    /// model; multi-core is used for tensor-parallel Trn1/Trn2 graphs.
+    /// Load `neff` via `nrt_load(neff, size, vnc, vnc_count, &model)`.
+    /// `start_nc` is the virtual NeuronCore index (`-1` lets the runtime
+    /// pick the first free one). `nc_count` is passed through as
+    /// `vnc_count`, which current `nrt.h` marks deprecated with "always
+    /// use -1".
     pub fn load(neff: &[u8], start_nc: i32, nc_count: i32) -> Result<Self, NeuronError> {
         let l = drv::loaded().ok_or(NeuronError::Unavailable)?;
         let load = l.nrt_load.ok_or(NeuronError::MissingSymbol("nrt_load"))?;
         let mut handle: NrtModelHandle = core::ptr::null_mut();
-        let r = unsafe { load(neff.as_ptr(), neff.len(), start_nc, nc_count, &mut handle) };
+        let r = unsafe {
+            load(
+                neff.as_ptr().cast(),
+                neff.len(),
+                start_nc,
+                nc_count,
+                &mut handle,
+            )
+        };
         if r != NRT_SUCCESS {
             return Err(NeuronError::Runtime(r));
         }
@@ -120,10 +130,8 @@ impl TensorSet {
 
 impl Drop for TensorSet {
     fn drop(&mut self) {
-        if let Some(free) = self.l.nrt_free_tensor_set {
-            unsafe {
-                let _ = free(self.handle);
-            }
+        if let Some(destroy) = self.l.nrt_destroy_tensor_set {
+            unsafe { destroy(&mut self.handle) };
         }
     }
 }

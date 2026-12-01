@@ -3,9 +3,10 @@
 //! Google TPU backend via the **PJRT** (Pretty Just Runtime) C plugin
 //! interface. PJRT is the stable cross-framework TPU entry point — the
 //! same ABI JAX and PyTorch/XLA use. The backend dynamically loads
-//! `pjrt_c_api_tpu_plugin.so` (or `libtpu.so` on older images), calls
-//! `GetPjrtApi`, creates a `PJRT_Client`, and enumerates the attached
-//! TPU chips as devices.
+//! `pjrt_c_api_tpu_plugin.so` (or `libtpu.so` on older images) and calls
+//! `GetPjrtApi` to confirm the plugin is usable; the attached TPU chips are
+//! enumerated from the Cloud TPU VM environment (`TPU_*` variables) rather
+//! than through a `PJRT_Client`. No other PJRT entry point is bound.
 //!
 //! Enumeration is all we need at the backend-trait level; compilation and
 //! execution sit on top of a `StableHLO` graph that the higher layers

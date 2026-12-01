@@ -1,6 +1,9 @@
 //! QNN core FFI — provider interface discovery + the entry points
 //! IronAccelerator actually drives.
 //!
+//! Every item here follows the QNN SDK headers (`QnnCommon.h`,
+//! `QnnTypes.h`, `QnnInterface.h`, `QnnGraph.h`; QNN API 2.x).
+//!
 //! ## Provider pattern
 //!
 //! A QNN backend library (e.g. `libQnnHtp.so`) exports exactly one C symbol:
@@ -9,10 +12,11 @@
 //!     const QnnInterface_t*** providerList,
 //!     uint32_t* numProviders);
 //! ```
-//! Each `QnnInterface_t` has a name, a 32-bit API version, and a large
-//! **function-pointer table** (`QNN_INTERFACE_VER_TYPE`). We don't bind every
-//! field — only the ones the safe wrapper calls. The rest of the struct is
-//! stored opaquely as a byte blob whose size matches the published ABI.
+//! Each `QnnInterface_t` has a backend id, a name, an API version, and —
+//! **inline, by value** — a large function-pointer table
+//! (`QNN_INTERFACE_VER_TYPE`). We model the table's leading slots, in header
+//! order, through `deviceFree`; later slots (signal, error, …) trail after
+//! and are not declared.
 
 use crate::loader::{sym, try_load, LoadError, LoaderResult};
 use libloading::Library;
@@ -21,6 +25,8 @@ use std::sync::{LazyLock, OnceLock};
 
 // ── scalar typedefs ─────────────────────────────────────────────────────────
 
+/// `Qnn_ErrorHandle_t`. Only the low 16 bits are the error code
+/// ([`QNN_GET_ERROR_CODE`]); the high bits are reserved for internal tracking.
 pub type Qnn_ErrorHandle_t = u64;
 pub type Qnn_BackendHandle_t = *mut c_void;
 pub type Qnn_ContextHandle_t = *mut c_void;
@@ -28,13 +34,31 @@ pub type Qnn_GraphHandle_t = *mut c_void;
 pub type Qnn_DeviceHandle_t = *mut c_void;
 pub type Qnn_ProfileHandle_t = *mut c_void;
 pub type Qnn_LogHandle_t = *mut c_void;
+pub type Qnn_SignalHandle_t = *mut c_void;
+/// `Qnn_ContextBinarySize_t` — `uint64_t`, not `size_t`.
+pub type Qnn_ContextBinarySize_t = u64;
+/// `QnnProperty_Key_t`.
+pub type QnnProperty_Key_t = u32;
 
 pub const QNN_SUCCESS: Qnn_ErrorHandle_t = 0;
 
+/// `QNN_API_VERSION_MAJOR`: the core API major version whose interface
+/// table layout [`QnnInterfaceV2`] mirrors.
+pub const QNN_API_VERSION_MAJOR: u32 = 2;
+
+/// `QNN_GET_ERROR_CODE(errorHandle)`: the 16-bit error code inside a
+/// `Qnn_ErrorHandle_t`. Compare this, not the whole handle, against
+/// [`QNN_SUCCESS`].
+#[inline]
+pub const fn QNN_GET_ERROR_CODE(error_handle: Qnn_ErrorHandle_t) -> Qnn_ErrorHandle_t {
+    error_handle & 0xFFFF
+}
+
 // ── versioned-interface header ──────────────────────────────────────────────
 
+/// `Qnn_ApiVersion_t`: two `Qnn_Version_t { major, minor, patch }`.
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Debug)]
 pub struct QnnApiVersion {
     pub core_major: u32,
     pub core_minor: u32,
@@ -44,150 +68,241 @@ pub struct QnnApiVersion {
     pub backend_patch: u32,
 }
 
-/// `QnnInterface_t`. Fields after the header are the function-pointer table,
-/// which we access through typed accessors rather than transliterating the
-/// whole (very large) union.
+/// `QnnInterface_t`. The function table is a union member stored **inline**
+/// after `apiVersion`, not a pointer. Its full size depends on the SDK the
+/// backend was built with; [`QnnInterfaceV2`] declares only a prefix, so
+/// never copy this struct out of the provider's memory.
 #[repr(C)]
 pub struct QnnInterface_t {
     pub backend_id: u32,
     pub provider_name: *const c_char,
     pub api_version: QnnApiVersion,
-    /// Opaque function table. Size depends on the backend's published ABI;
-    /// we only read it through `QnnInterfaceV2::from_ptr`.
-    pub core_api: *const QnnInterfaceV2,
+    /// `QNN_INTERFACE_VER_NAME`: the inline function table (prefix).
+    pub core_api: QnnInterfaceV2,
 }
 
-/// Subset of `QNN_INTERFACE_VER_TYPE` (v2.x) that IronAccelerator drives.
-/// Layout matches the first N function pointers of the SDK's published
-/// struct; newer fields trail after and are ignored.
+/// A table slot this crate does not call. Cast to the header's prototype
+/// before use. `None` when the backend leaves the slot NULL.
+pub type QnnUntypedFn = Option<unsafe extern "C" fn()>;
+
+/// `Qnn_NotifyStatus_t`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct Qnn_NotifyStatus_t {
+    pub error: Qnn_ErrorHandle_t,
+}
+
+/// `Qnn_NotifyFn_t`.
+pub type Qnn_NotifyFn_t = unsafe extern "C" fn(notifyParam: *mut c_void, Qnn_NotifyStatus_t);
+
+/// Leading slots of `QNN_INTERFACE_VER_TYPE` (v2.x), in header order, through
+/// `deviceFree` (slot 43). Every slot is `Option`: backends may leave
+/// unsupported entries NULL, and a NULL in a non-nullable Rust fn pointer is
+/// undefined behaviour.
 #[repr(C)]
 pub struct QnnInterfaceV2 {
-    pub property_hasCapability: unsafe extern "C" fn(u32) -> Qnn_ErrorHandle_t,
+    pub property_hasCapability:
+        Option<unsafe extern "C" fn(QnnProperty_Key_t) -> Qnn_ErrorHandle_t>,
 
     // ── Backend ────────────────────────────────────────────────────────────
-    pub backend_create: unsafe extern "C" fn(
-        Qnn_LogHandle_t,
-        *const *const QnnBackendConfig,
-        *mut Qnn_BackendHandle_t,
-    ) -> Qnn_ErrorHandle_t,
-    pub backend_setConfig: unsafe extern "C" fn(
-        Qnn_BackendHandle_t,
-        *const *const QnnBackendConfig,
-    ) -> Qnn_ErrorHandle_t,
-    pub backend_getApiVersion: unsafe extern "C" fn(*mut QnnApiVersion) -> Qnn_ErrorHandle_t,
-    pub backend_free: unsafe extern "C" fn(Qnn_BackendHandle_t) -> Qnn_ErrorHandle_t,
-
-    // ── Device ─────────────────────────────────────────────────────────────
-    pub device_getInfrastructure: unsafe extern "C" fn(*mut *const c_void) -> Qnn_ErrorHandle_t,
-    pub device_create: unsafe extern "C" fn(
-        Qnn_LogHandle_t,
-        *const *const c_void,
-        *mut Qnn_DeviceHandle_t,
-    ) -> Qnn_ErrorHandle_t,
-    pub device_free: unsafe extern "C" fn(Qnn_DeviceHandle_t) -> Qnn_ErrorHandle_t,
+    pub backend_create: Option<
+        unsafe extern "C" fn(
+            Qnn_LogHandle_t,
+            *const *const QnnBackendConfig,
+            *mut Qnn_BackendHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub backend_setConfig: Option<
+        unsafe extern "C" fn(
+            Qnn_BackendHandle_t,
+            *const *const QnnBackendConfig,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub backend_getApiVersion:
+        Option<unsafe extern "C" fn(*mut QnnApiVersion) -> Qnn_ErrorHandle_t>,
+    pub backend_getBuildId: QnnUntypedFn,
+    pub backend_registerOpPackage: QnnUntypedFn,
+    pub backend_getSupportedOperations: QnnUntypedFn,
+    pub backend_validateOpConfig: QnnUntypedFn,
+    pub backend_free: Option<unsafe extern "C" fn(Qnn_BackendHandle_t) -> Qnn_ErrorHandle_t>,
 
     // ── Context ────────────────────────────────────────────────────────────
-    pub context_create: unsafe extern "C" fn(
-        Qnn_BackendHandle_t,
-        Qnn_DeviceHandle_t,
-        *const *const c_void,
-        *mut Qnn_ContextHandle_t,
-    ) -> Qnn_ErrorHandle_t,
-    pub context_getBinarySize:
-        unsafe extern "C" fn(Qnn_ContextHandle_t, *mut usize) -> Qnn_ErrorHandle_t,
-    pub context_getBinary: unsafe extern "C" fn(
-        Qnn_ContextHandle_t,
-        *mut c_void,
-        usize,
-        *mut usize,
-    ) -> Qnn_ErrorHandle_t,
-    pub context_createFromBinary: unsafe extern "C" fn(
-        Qnn_BackendHandle_t,
-        Qnn_DeviceHandle_t,
-        *const *const c_void,
-        *const c_void,
-        usize,
-        *mut Qnn_ContextHandle_t,
-        Qnn_ProfileHandle_t,
-    ) -> Qnn_ErrorHandle_t,
+    pub context_create: Option<
+        unsafe extern "C" fn(
+            Qnn_BackendHandle_t,
+            Qnn_DeviceHandle_t,
+            *const *const c_void,
+            *mut Qnn_ContextHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub context_setConfig: QnnUntypedFn,
+    pub context_getBinarySize: Option<
+        unsafe extern "C" fn(
+            Qnn_ContextHandle_t,
+            *mut Qnn_ContextBinarySize_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub context_getBinary: Option<
+        unsafe extern "C" fn(
+            Qnn_ContextHandle_t,
+            *mut c_void,
+            Qnn_ContextBinarySize_t,
+            *mut Qnn_ContextBinarySize_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub context_createFromBinary: Option<
+        unsafe extern "C" fn(
+            Qnn_BackendHandle_t,
+            Qnn_DeviceHandle_t,
+            *const *const c_void,
+            *const c_void,
+            Qnn_ContextBinarySize_t,
+            *mut Qnn_ContextHandle_t,
+            Qnn_ProfileHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
     pub context_free:
-        unsafe extern "C" fn(Qnn_ContextHandle_t, Qnn_ProfileHandle_t) -> Qnn_ErrorHandle_t,
+        Option<unsafe extern "C" fn(Qnn_ContextHandle_t, Qnn_ProfileHandle_t) -> Qnn_ErrorHandle_t>,
 
     // ── Graph ──────────────────────────────────────────────────────────────
-    pub graph_create: unsafe extern "C" fn(
-        Qnn_ContextHandle_t,
-        *const c_char,
-        *const *const c_void,
-        *mut Qnn_GraphHandle_t,
-    ) -> Qnn_ErrorHandle_t,
+    pub graph_create: Option<
+        unsafe extern "C" fn(
+            Qnn_ContextHandle_t,
+            *const c_char,
+            *const *const c_void,
+            *mut Qnn_GraphHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub graph_createSubgraph: QnnUntypedFn,
+    pub graph_setConfig: QnnUntypedFn,
+    /// `QnnGraph_addNode` takes the `Qnn_OpConfig_t` **by value**.
     pub graph_addNode:
-        unsafe extern "C" fn(Qnn_GraphHandle_t, *const QnnOpConfig) -> Qnn_ErrorHandle_t,
-    pub graph_finalize: unsafe extern "C" fn(
-        Qnn_GraphHandle_t,
-        Qnn_ProfileHandle_t,
-        *mut c_void,
-    ) -> Qnn_ErrorHandle_t,
-    pub graph_execute: unsafe extern "C" fn(
-        Qnn_GraphHandle_t,
-        *const QnnTensor,
-        u32,
-        *mut QnnTensor,
-        u32,
-        Qnn_ProfileHandle_t,
-        *mut c_void,
-    ) -> Qnn_ErrorHandle_t,
-    pub graph_executeAsync: unsafe extern "C" fn(
-        Qnn_GraphHandle_t,
-        *const QnnTensor,
-        u32,
-        *mut QnnTensor,
-        u32,
-        Qnn_ProfileHandle_t,
-        *mut c_void,
-        *const c_void,
-        unsafe extern "C" fn(*mut c_void, Qnn_ErrorHandle_t),
-    ) -> Qnn_ErrorHandle_t,
+        Option<unsafe extern "C" fn(Qnn_GraphHandle_t, QnnOpConfig) -> Qnn_ErrorHandle_t>,
+    pub graph_finalize: Option<
+        unsafe extern "C" fn(
+            Qnn_GraphHandle_t,
+            Qnn_ProfileHandle_t,
+            Qnn_SignalHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub graph_retrieve: QnnUntypedFn,
+    pub graph_execute: Option<
+        unsafe extern "C" fn(
+            Qnn_GraphHandle_t,
+            *const QnnTensor,
+            u32,
+            *mut QnnTensor,
+            u32,
+            Qnn_ProfileHandle_t,
+            Qnn_SignalHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub graph_executeAsync: Option<
+        unsafe extern "C" fn(
+            Qnn_GraphHandle_t,
+            *const QnnTensor,
+            u32,
+            *mut QnnTensor,
+            u32,
+            Qnn_ProfileHandle_t,
+            Qnn_SignalHandle_t,
+            Option<Qnn_NotifyFn_t>,
+            *mut c_void,
+        ) -> Qnn_ErrorHandle_t,
+    >,
 
     // ── Tensor ─────────────────────────────────────────────────────────────
     pub tensor_createContextTensor:
-        unsafe extern "C" fn(Qnn_ContextHandle_t, *mut QnnTensor) -> Qnn_ErrorHandle_t,
+        Option<unsafe extern "C" fn(Qnn_ContextHandle_t, *mut QnnTensor) -> Qnn_ErrorHandle_t>,
     pub tensor_createGraphTensor:
-        unsafe extern "C" fn(Qnn_GraphHandle_t, *mut QnnTensor) -> Qnn_ErrorHandle_t,
+        Option<unsafe extern "C" fn(Qnn_GraphHandle_t, *mut QnnTensor) -> Qnn_ErrorHandle_t>,
+
+    // ── Log / Profile / Mem (not called) ───────────────────────────────────
+    pub log_create: QnnUntypedFn,
+    pub log_setLogLevel: QnnUntypedFn,
+    pub log_free: QnnUntypedFn,
+    pub profile_create: QnnUntypedFn,
+    pub profile_setConfig: QnnUntypedFn,
+    pub profile_getEvents: QnnUntypedFn,
+    pub profile_getSubEvents: QnnUntypedFn,
+    pub profile_getEventData: QnnUntypedFn,
+    pub profile_getExtendedEventData: QnnUntypedFn,
+    pub profile_free: QnnUntypedFn,
+    pub mem_register: QnnUntypedFn,
+    pub mem_deRegister: QnnUntypedFn,
+
+    // ── Device ─────────────────────────────────────────────────────────────
+    pub device_getPlatformInfo: QnnUntypedFn,
+    pub device_freePlatformInfo: QnnUntypedFn,
+    /// `QnnDevice_getInfrastructure(const QnnDevice_Infrastructure_t*)`, where
+    /// `QnnDevice_Infrastructure_t` is itself an opaque pointer.
+    pub device_getInfrastructure:
+        Option<unsafe extern "C" fn(*mut *const c_void) -> Qnn_ErrorHandle_t>,
+    pub device_create: Option<
+        unsafe extern "C" fn(
+            Qnn_LogHandle_t,
+            *const *const c_void,
+            *mut Qnn_DeviceHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
+    pub device_setConfig: QnnUntypedFn,
+    pub device_getInfo: QnnUntypedFn,
+    pub device_free: Option<unsafe extern "C" fn(Qnn_DeviceHandle_t) -> Qnn_ErrorHandle_t>,
 }
 
 impl QnnInterfaceV2 {
+    /// The function table of `iface`, if its core API major version is the
+    /// one this layout mirrors ([`QNN_API_VERSION_MAJOR`]).
+    ///
     /// # Safety
-    /// Caller asserts that `iface.core_api` points to a published `v2.x`
-    /// interface struct whose first fields match this layout.
+    /// `iface` must be a provider returned by `QnnInterface_getProviders`
+    /// whose library stays loaded for the rest of the process.
     #[inline]
-    pub unsafe fn from_iface(iface: &QnnInterface_t) -> Option<&'static QnnInterfaceV2> {
-        if iface.core_api.is_null() {
-            None
-        } else {
-            unsafe { Some(&*iface.core_api) }
-        }
+    pub unsafe fn from_iface(iface: &'static QnnInterface_t) -> Option<&'static QnnInterfaceV2> {
+        (iface.api_version.core_major == QNN_API_VERSION_MAJOR).then_some(&iface.core_api)
     }
 }
 
-// ── opaque config / op structs ──────────────────────────────────────────────
+// ── config / op structs ─────────────────────────────────────────────────────
 
-/// Opaque pointer-to-config; the SDK exposes nested unions for each sub-area
-/// (backend, context, graph). We pass through as `*const c_void` at the
-/// safe-wrapper boundary and only bind the pieces IronAccelerator constructs.
+/// Opaque `QnnBackend_Config_t`; only ever passed by pointer.
 #[repr(C)]
 pub struct QnnBackendConfig {
     _private: [u8; 0],
 }
 
-/// `Qnn_OpConfig_t` header. Rust-side callers build the full struct as a
-/// byte buffer and pass a pointer; we intentionally don't model the union.
+/// `Qnn_OpConfigVersion_t::QNN_OPCONFIG_VERSION_1`.
+pub const QNN_OPCONFIG_VERSION_1: u32 = 1;
+
+/// `Qnn_OpConfigV1_t`.
 #[repr(C)]
-pub struct QnnOpConfig {
-    _private: [u8; 0],
+#[derive(Copy, Clone)]
+pub struct QnnOpConfigV1 {
+    pub name: *const c_char,
+    pub packageName: *const c_char,
+    pub typeName: *const c_char,
+    pub numOfParams: u32,
+    /// `Qnn_Param_t*` (not modelled; built by the caller).
+    pub params: *mut c_void,
+    pub numOfInputs: u32,
+    pub inputTensors: *mut QnnTensor,
+    pub numOfOutputs: u32,
+    pub outputTensors: *mut QnnTensor,
 }
 
-/// `Qnn_Tensor_t` — versioned tagged union. Same strategy: callers build
-/// the buffer with the right layout for the SDK version on their machine.
+/// `Qnn_OpConfig_t`: a version tag and a union whose only member is
+/// [`QnnOpConfigV1`]. Passed **by value** to `QnnGraph_addNode`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct QnnOpConfig {
+    /// `Qnn_OpConfigVersion_t`; [`QNN_OPCONFIG_VERSION_1`].
+    pub version: u32,
+    pub v1: QnnOpConfigV1,
+}
+
+/// `Qnn_Tensor_t` — versioned tagged union. Opaque: it is only ever passed
+/// by pointer, and callers build the buffer with the right layout for the
+/// SDK version on their machine.
 #[repr(C)]
 pub struct QnnTensor {
     _private: [u8; 0],
@@ -227,7 +342,8 @@ impl Target {
 
 pub struct QnnFns {
     pub get_providers: QnnInterface_getProviders_t,
-    /// Cached first-provider interface; safe wrapper uses these pointers.
+    /// Function table of the first v2.x provider; the safe wrapper calls
+    /// through it.
     pub iface: &'static QnnInterfaceV2,
     pub provider_name: String,
     pub api_version: QnnApiVersion,
@@ -244,26 +360,33 @@ fn load_for(target: Target) -> LoaderResult<(Library, QnnFns)> {
     let mut providers: *const *const QnnInterface_t = std::ptr::null();
     let mut n: u32 = 0;
     let err = unsafe { get_providers(&mut providers, &mut n) };
-    if err != QNN_SUCCESS || providers.is_null() || n == 0 {
+    if QNN_GET_ERROR_CODE(err) != QNN_SUCCESS || providers.is_null() || n == 0 {
         return Err(LoadError::SymbolMissing {
             lib: "qnn",
             symbol: "QnnInterface_getProviders",
             err: format!("returned error {err} or empty provider list"),
         });
     }
-    let iface_ptr = unsafe { *providers };
-    if iface_ptr.is_null() {
-        return Err(LoadError::SymbolMissing {
+    // First provider whose core API major version matches the table layout
+    // we mirror. The version is read through a raw place so no reference to
+    // a (possibly differently sized) foreign table is formed first.
+    let iface_ptr = (0..n as usize)
+        .map(|k| unsafe { *providers.add(k) })
+        .find(|&p| {
+            !p.is_null()
+                && unsafe { core::ptr::addr_of!((*p).api_version.core_major).read() }
+                    == QNN_API_VERSION_MAJOR
+        })
+        .ok_or(LoadError::SymbolMissing {
             lib: "qnn",
-            symbol: "providers[0]",
-            err: "null first provider".into(),
-        });
-    }
+            symbol: "QnnInterface_getProviders",
+            err: format!("no provider with core API major version {QNN_API_VERSION_MAJOR}"),
+        })?;
     let iface: &'static QnnInterface_t = unsafe { &*iface_ptr };
     let v2 = unsafe { QnnInterfaceV2::from_iface(iface) }.ok_or(LoadError::SymbolMissing {
         lib: "qnn",
         symbol: "core_api",
-        err: "provider returned null function table".into(),
+        err: "provider core API version mismatch".into(),
     })?;
 
     let name = if iface.provider_name.is_null() {

@@ -31,6 +31,8 @@ struct Plugin {
 unsafe impl Send for Plugin {}
 unsafe impl Sync for Plugin {}
 
+/// `const PJRT_Api* GetPjrtApi();` — the plugin's only exported entry point
+/// (`xla/pjrt/c/pjrt_c_api_tpu.h`; `PJRT_Api` itself is not modelled here).
 type GetPjrtApiFn = unsafe extern "C" fn() -> *const core::ffi::c_void;
 
 const CANDIDATES: &[&str] = &[
@@ -120,6 +122,13 @@ mod tests {
         assert_eq!(parse_trailing_slice_size("v6e-16"), Some(16));
         assert_eq!(parse_trailing_slice_size("v4-256"), Some(256));
         assert_eq!(parse_trailing_slice_size("nonsense"), None);
+    }
+
+    /// `GetPjrtApi` takes no arguments and returns `const PJRT_Api*`
+    /// (openxla/xla `xla/pjrt/c/pjrt_c_api_tpu.h`).
+    #[test]
+    fn get_pjrt_api_signature() {
+        let _: fn(GetPjrtApiFn) -> unsafe extern "C" fn() -> *const core::ffi::c_void = |f| f;
     }
 
     #[test]
