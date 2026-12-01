@@ -78,13 +78,16 @@ and the [release blog post](../release-blog-post.md).
 
 Drop-in for cudarc 0.19, faster on the host-side hot path (H→D CI-confirmed at
 every size, up to ~1.29×; ~2× on plain `DeviceBuf::alloc`; ~70× via the opt-in
-`MemPool` recycling allocator). Twelve vendor libraries plumbed (cuBLAS,
+`MemPool` recycling allocator). Fifteen vendor libraries plumbed (cuBLAS,
 cuBLASLt, cuDNN, cuFFT, cuRAND, cuSOLVER, cuSPARSE, cuTENSOR, NCCL, NVRTC, CUPTI,
-NVTX), NVRTC runtime compile with in-memory + on-disk PTX cache, stream-capture
-graphs, VMM / green contexts / multicast in `advanced`. 52 test functions: 22
-unit tests plus 30 integration-test functions across five suites in
-`crates/ironaccelerator-cuda/tests`. The 8 `#[ignore]`d live round-trips in
-`cudarc_compat` run on the `cuda` CI lane.
+NVTX, NVML, NVDEC, NVENC), NVRTC runtime compile with in-memory + on-disk PTX
+cache, stream-capture graphs, VMM / green contexts / multicast in `advanced`,
+IPC / exportable handles / dma-buf / GPUDirect RDMA in `interop`, managed
+memory, P2P attribute matrix, persisting-L2 controls, NVML telemetry and
+clock / power / ECC control, and NVDEC / NVENC. 80 test functions: 28 unit
+tests plus 52 integration-test functions across eight suites in
+`crates/ironaccelerator-cuda/tests`, run live on 2× RTX 3090 Ti. The
+`#[ignore]`d live round-trips in `cudarc_compat` run on the `cuda` CI lane.
 
 ### D3D12
 

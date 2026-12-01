@@ -193,8 +193,12 @@ For CUDA users the only two crates that matter are `ironaccelerator-cuda` (safe 
 | `cusolver` / `cusparse` / `cutensor` / `cufft` / `curand` | Per-library handle plumbing                      |
 | `nccl`                              | Single-process multi-GPU + multi-process collectives           |
 | `advanced`                          | VMM (`cuMemCreate` / `cuMemMap`), green contexts, multicast teams, conditional graph nodes |
+| `interop`                           | CUDA IPC, exportable VMM handles (fd / NT handle / fabric), dma-buf, GPUDirect RDMA flush, pointer attributes |
+| `managed`                           | Managed (unified) memory: alloc, advise, prefetch              |
+| `nvml`                              | GPU telemetry (temp, power, clocks, PCIe, NVLink, ECC, P2P status) + clock / power / ECC control |
+| `nvdec` / `nvenc`                   | NVDEC / NVENC hardware video engines: caps, decode, encode     |
 | `cupti` / `nvtx`                    | Profiler hooks                                                 |
-| `alloc` / `pinned` / `streams` / `peer` / `events` / `launch` | Driver-level primitives        |
+| `alloc` / `pinned` / `streams` / `peer` / `events` / `launch` | Driver-level primitives (P2P attribute matrix; persisting-L2 limits and access-policy windows on `drv`) |
 
 **Recent additions (2026-05-15) to support the IronWorks migration:**
 

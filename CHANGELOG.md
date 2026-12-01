@@ -6,7 +6,7 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
-## [3.0.0] - 2026-10-13
+## [3.0.0] - 2026-11-30
 
 A soundness release. Every FFI function in the `-sys` crates returned its
 status as a Rust `enum`; a C library returning a code the enum did not list
@@ -34,6 +34,13 @@ newtypes, so every value is representable.
 - Removed the deprecated items announced in 2.x: `CudnnStatus::{AllocFailed,
   InvalidValue, MappingError}`, `CutensorStatus::CuSolverError`, and the no-op
   `ironaccelerator-metal` features `mps` / `mpsgraph` / `mlx` / `coreml`.
+- **cuda-sys / cuda:** removed `CU_MEM_CREATE_USAGE_ENCRYPT`. No such bit
+  exists in `cuda.h`; its value `0x2` is `CU_MEM_CREATE_USAGE_HW_DECOMPRESS`,
+  so `PhysicalAlloc::new(.., true)` requested hardware-decompress memory, not
+  encryption (confidential-computing devices protect every allocation without
+  a flag). `PhysicalAlloc::new(device, bytes)` drops the `encrypted` argument;
+  use `PhysicalAlloc::with_options` and `PhysicalAllocOptions::usage` for the
+  real `CU_MEM_CREATE_USAGE_*` bits.
 
 ### Fixed
 
@@ -48,6 +55,41 @@ newtypes, so every value is representable.
 
 - **cuda:** `blas::MatmulDesc::set_fast_accum(bool)` and
   `CublasLtMatmulDescAttr::FastAccum`; live-tested against cuBLASLt.
+- **cuda / cuda-sys — NVML** (`nvml`): per-GPU telemetry — temperature and
+  thresholds, power draw / limits / energy, graphics / SM / memory clocks,
+  utilization, memory and BAR1, fan, P-state, clock-event reasons, PCIe link
+  and throughput, ECC mode and error counts, NVLink state / version /
+  capabilities, P2P status between two GPUs, MIG / compute / persistence
+  mode, running processes, identity (UUID, serial, VBIOS, PCI) — and the
+  privileged controls: locked GPU / memory clocks, application clocks, power
+  limit, ECC mode, persistence and compute mode. `NvmlDevice::from_cuda`
+  maps a CUDA device to its NVML handle by UUID. Values from `nvml.h` 13.5.
+- **cuda / cuda-sys — interop** (`interop`): CUDA IPC memory and event
+  handles; exportable VMM allocations (`PhysicalAllocOptions`: POSIX fd,
+  Win32 NT handle, fabric) with export / import / retain and access queries;
+  dma-buf export (`cuMemGetHandleForAddressRange`) and
+  `cuFlushGPUDirectRDMAWrites` for GPUDirect RDMA; pointer attributes and
+  `SYNC_MEMOPS`; a `capabilities()` probe over the relevant device
+  attributes (20 `CUdevice_attribute` values added).
+- **cuda — managed memory** (`managed::ManagedBuf`): `cuMemAllocManaged`,
+  host access gated on a context sync, `advise` / `prefetch_to` / range
+  attributes where concurrent managed access is supported.
+- **cuda — P2P and L2:** `peer::link` / `link_topology` report access, native
+  atomics and performance rank per GPU pair (`cuDeviceGetP2PAttribute`);
+  `peer::disable`. `Device::set_limit` / `limit` (every `CUlimit`, including
+  the persisting-L2 carve-out), `reset_persisting_l2_cache`,
+  `Stream::set_access_policy_window`, PCI bus-id lookups.
+- **cuda / cuda-sys — video engines** (`nvdec`, `nvenc`): NVDEC capability
+  query, decoder, bitstream parser and mapped output frames; NVENC session,
+  codec / preset / input-format / capability queries, initialization, encode
+  from CUDA device memory, flush. Bound against NVENC / NVDEC API 13.1; the
+  encoder refuses to load on an older driver. Struct layouts are checked by
+  generated size / offset tests for Windows and Linux.
+- **cuda:** `DeviceBuf::alloc_unpooled` (plain `cuMemAlloc`) for consumers
+  that reject stream-ordered pool memory, such as NVENC input registration;
+  `DeviceBuf::is_stream_ordered`.
+- **cuda-sys:** `CUresult` gains `UnsupportedLimit`, `PeerAccessUnsupported`,
+  `PeerAccessNotEnabled`, `NotPermitted`, `NotSupported`.
 
 ## [2.5.0] - 2026-10-13
 

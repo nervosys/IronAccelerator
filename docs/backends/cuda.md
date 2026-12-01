@@ -20,9 +20,20 @@ host. You do need the CUDA **runtime** at run time (see below).
 
 ## Capabilities
 
-- cuBLASLt matmul + FP8 recipe (E4M3 / E5M2) on Hopper / Blackwell.
-- cuDNN v9 backend-descriptor graph → FlashAttention-3.
-- NVRTC runtime kernel compilation.
-- NCCL collectives.
-- Flash-MoE per-expert matmul loop (grouped-GEMM variant tracked in
-  `ROADMAP.md`).
+Driver substrate only — no kernels, recipes or workload code.
+
+- Driver API: devices, streams, events, buffers (stream-ordered, explicit
+  pools, or plain `cuMemAlloc`), modules, launches, graphs, VMM, green
+  contexts, multicast, conditional graph nodes.
+- Vendor libraries: cuBLAS / cuBLASLt, cuDNN v9 backend graph, cuFFT, cuRAND,
+  cuSOLVER, cuSPARSE, cuTENSOR, NCCL, NVRTC, NVTX, CUPTI.
+- Interop: CUDA IPC, exportable VMM handles (POSIX fd / Win32 NT handle /
+  fabric), dma-buf export, GPUDirect RDMA write flush, pointer attributes.
+- Memory: managed (unified) memory with advise / prefetch; persisting-L2
+  carve-out and per-stream access-policy windows; P2P attribute matrix.
+- Management: NVML telemetry (thermals, power, clocks, PCIe, NVLink, ECC, P2P
+  status, processes) and privileged clock / power / ECC / mode control.
+- Video: NVDEC and NVENC hardware engines (capabilities, decode, encode).
+
+See [`NVDRIVER_PARITY.md`](NVDRIVER_PARITY.md) for how these map onto the
+capabilities of the `nvdriver` kernel-driver project.
