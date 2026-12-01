@@ -6,6 +6,51 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+An audit of the hand-written FFI in the Level Zero, TPU (PJRT), Neuron and
+QNN crates against the vendors' published headers. None of these backends
+can run on a CI host, so every value, struct offset and prototype is now
+pinned by a `header_values` test.
+
+### Fixed
+
+- **levelzero:** every `ZE_STRUCTURE_TYPE_*` constant was wrong
+  (`DEVICE_PROPERTIES` 0x1 → 0x3, `CONTEXT_DESC` 0x2 → 0xd,
+  `COMMAND_QUEUE_DESC` 0x3 → 0xe, `COMMAND_LIST_DESC` 0x4 → 0xf,
+  `DEVICE_MEM_ALLOC_DESC` 0xc → 0x15, `HOST_MEM_ALLOC_DESC` 0xd → 0x16,
+  `MODULE_DESC` 0xf → 0x1b, `KERNEL_DESC` 0x10 → 0x1d), so the driver saw
+  every descriptor as a different structure.
+- **levelzero:** `ZeDeviceProperties` was missing `flags` after `deviceId`;
+  `subdeviceId` … `numSlices` were each read from the previous field (the
+  reported clock was the subdevice id, the slice count was the subslice
+  count). Added the `flags` field.
+- **neuron:** `nrt_init` takes three arguments
+  (`framework, fw_version, fal_version`), not two, and framework 0 is
+  `NRT_FRAMEWORK_TYPE_INVALID`; now called as documented,
+  `nrt_init(NRT_FRAMEWORK_TYPE_NO_FW, "", "")`.
+- **neuron:** `nrt_get_version` fills an `nrt_version_t` (four `uint64_t`
+  and two strings) with a `size_t` length, not a `char` buffer with a
+  `uint32_t` length. Added `NrtVersion`; `version()` now reads
+  `major.minor.patch.maintenance`.
+- **neuron:** there is no `nrt_free_tensor_set`; the destructor is
+  `void nrt_destroy_tensor_set(nrt_tensor_set_t **)`, so tensor sets leaked.
+  `NrtFreeTensorSetFn` / `Loaded::nrt_free_tensor_set` are renamed to
+  `NrtDestroyTensorSetFn` / `Loaded::nrt_destroy_tensor_set` with the
+  correct prototype.
+- **neuron:** `detect_generation` no longer falls back to the runtime
+  version: `libnrt` is major version 2 on inf2, trn1 and trn2 alike.
+- **qnn-sys:** the `QnnInterface_t` function table is stored inline, not
+  behind a pointer — the loader read the first function pointer as the
+  table address. Its slot order was also wrong (`backendFree` is slot 8,
+  not 4; context entry points precede device ones). `QnnInterfaceV2` now
+  mirrors slots 0–43 in header order, every slot is an `Option` (backends
+  may leave slots NULL), and providers are selected by core API major 2.
+- **qnn-sys:** `QnnGraph_addNode` takes `Qnn_OpConfig_t` by value;
+  `QnnOpConfig` is now the full `Qnn_OpConfig_t` layout.
+  `Qnn_ContextBinarySize_t` is `uint64_t` (was `usize`), and
+  `QnnGraph_executeAsync` takes `notifyFn` before `notifyParam`.
+- **qnn:** success is judged on `QNN_GET_ERROR_CODE` (the low 16 bits); the
+  high bits of `Qnn_ErrorHandle_t` are reserved for internal tracking.
+
 ## [3.0.1] - 2026-12-01
 
 An audit of the hand-written ROCm FFI values against the HIP, hipBLAS-common,

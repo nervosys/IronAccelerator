@@ -10,8 +10,9 @@
 
 use iron_qnn_sys::qnn as sys;
 use iron_qnn_sys::qnn::{
-    QnnInterfaceV2, Qnn_BackendHandle_t, Qnn_ContextHandle_t, Qnn_DeviceHandle_t,
-    Qnn_ErrorHandle_t, Qnn_GraphHandle_t, Target, QNN_SUCCESS,
+    QnnInterfaceV2, Qnn_BackendHandle_t, Qnn_ContextBinarySize_t, Qnn_ContextHandle_t,
+    Qnn_DeviceHandle_t, Qnn_ErrorHandle_t, Qnn_GraphHandle_t, Target, QNN_GET_ERROR_CODE,
+    QNN_SUCCESS,
 };
 use iron_qnn_sys::LoadError;
 use std::ffi::{c_void, CString};
@@ -99,13 +100,24 @@ fn iface(target: Target) -> Result<&'static QnnInterfaceV2> {
         })
 }
 
+/// Success is judged on the 16-bit code (`QNN_GET_ERROR_CODE`); the
+/// handle's high bits are reserved for the SDK's internal tracking.
 #[inline]
 fn check(op: &'static str, code: Qnn_ErrorHandle_t) -> Result<()> {
-    if code == QNN_SUCCESS {
+    if QNN_GET_ERROR_CODE(code) == QNN_SUCCESS {
         Ok(())
     } else {
         Err(Error::Call { op, code })
     }
+}
+
+/// A function-table slot, or `NotAvailable` when the backend left it NULL.
+#[inline]
+fn slot<F>(target: Target, f: Option<F>, op: &'static str) -> Result<F> {
+    f.ok_or_else(|| Error::NotAvailable {
+        target,
+        detail: format!("backend does not implement {op}"),
+    })
 }
 
 // ── Backend ─────────────────────────────────────────────────────────────────
@@ -128,7 +140,11 @@ impl Backend {
         unsafe {
             check(
                 "QnnBackend_create",
-                (i.backend_create)(std::ptr::null_mut(), std::ptr::null(), &mut h),
+                slot(target, i.backend_create, "QnnBackend_create")?(
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    &mut h,
+                ),
             )?;
         }
         Ok(Arc::new(Self { target, handle: h }))
@@ -159,7 +175,11 @@ impl Backend {
         unsafe {
             check(
                 "QnnBackend_getApiVersion",
-                (i.backend_getApiVersion)(&mut v),
+                slot(
+                    self.target,
+                    i.backend_getApiVersion,
+                    "QnnBackend_getApiVersion",
+                )?(&mut v),
             )?;
         }
         Ok(v)
@@ -180,8 +200,10 @@ impl Backend {
 impl Drop for Backend {
     fn drop(&mut self) {
         if let Ok(i) = iface(self.target) {
-            unsafe {
-                let _ = (i.backend_free)(self.handle);
+            if let Some(free) = i.backend_free {
+                unsafe {
+                    let _ = free(self.handle);
+                }
             }
         }
     }
@@ -206,7 +228,11 @@ impl Device {
         unsafe {
             check(
                 "QnnDevice_create",
-                (i.device_create)(std::ptr::null_mut(), std::ptr::null(), &mut h),
+                slot(backend.target, i.device_create, "QnnDevice_create")?(
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    &mut h,
+                ),
             )?;
         }
         Ok(Arc::new(Self { backend, handle: h }))
@@ -227,8 +253,10 @@ impl Device {
 impl Drop for Device {
     fn drop(&mut self) {
         if let Ok(i) = iface(self.backend.target) {
-            unsafe {
-                let _ = (i.device_free)(self.handle);
+            if let Some(free) = i.device_free {
+                unsafe {
+                    let _ = free(self.handle);
+                }
             }
         }
     }
@@ -253,7 +281,7 @@ impl Context {
         unsafe {
             check(
                 "QnnContext_create",
-                (i.context_create)(
+                slot(device.backend.target, i.context_create, "QnnContext_create")?(
                     device.backend.handle,
                     device.handle,
                     std::ptr::null(),
@@ -272,12 +300,16 @@ impl Context {
         unsafe {
             check(
                 "QnnContext_createFromBinary",
-                (i.context_createFromBinary)(
+                slot(
+                    device.backend.target,
+                    i.context_createFromBinary,
+                    "QnnContext_createFromBinary",
+                )?(
                     device.backend.handle,
                     device.handle,
                     std::ptr::null(),
                     blob.as_ptr() as *const c_void,
-                    blob.len(),
+                    blob.len() as Qnn_ContextBinarySize_t,
                     &mut h,
                     std::ptr::null_mut(),
                 ),
@@ -288,20 +320,28 @@ impl Context {
 
     /// Serialize this context to bytes for later rehydration.
     pub fn to_binary(&self) -> Result<Vec<u8>> {
-        let i = iface(self.device.backend.target)?;
-        let mut size: usize = 0;
+        let target = self.device.backend.target;
+        let i = iface(target)?;
+        let mut size: Qnn_ContextBinarySize_t = 0;
         unsafe {
             check(
                 "QnnContext_getBinarySize",
-                (i.context_getBinarySize)(self.handle, &mut size),
+                slot(target, i.context_getBinarySize, "QnnContext_getBinarySize")?(
+                    self.handle,
+                    &mut size,
+                ),
             )?;
         }
-        let mut buf = vec![0u8; size];
-        let mut written: usize = 0;
+        let len = usize::try_from(size).map_err(|_| Error::Precondition {
+            op: "Context::to_binary",
+            msg: format!("context binary of {size} bytes exceeds the address space"),
+        })?;
+        let mut buf = vec![0u8; len];
+        let mut written: Qnn_ContextBinarySize_t = 0;
         unsafe {
             check(
                 "QnnContext_getBinary",
-                (i.context_getBinary)(
+                slot(target, i.context_getBinary, "QnnContext_getBinary")?(
                     self.handle,
                     buf.as_mut_ptr() as *mut c_void,
                     size,
@@ -309,7 +349,7 @@ impl Context {
                 ),
             )?;
         }
-        buf.truncate(written);
+        buf.truncate(usize::try_from(written).unwrap_or(len));
         Ok(buf)
     }
 
@@ -328,8 +368,10 @@ impl Context {
 impl Drop for Context {
     fn drop(&mut self) {
         if let Ok(i) = iface(self.device.backend.target) {
-            unsafe {
-                let _ = (i.context_free)(self.handle, std::ptr::null_mut());
+            if let Some(free) = i.context_free {
+                unsafe {
+                    let _ = free(self.handle, std::ptr::null_mut());
+                }
             }
         }
     }
@@ -359,7 +401,11 @@ impl Graph {
         unsafe {
             check(
                 "QnnGraph_create",
-                (i.graph_create)(context.handle, cname.as_ptr(), std::ptr::null(), &mut h),
+                slot(
+                    context.device.backend.target,
+                    i.graph_create,
+                    "QnnGraph_create",
+                )?(context.handle, cname.as_ptr(), std::ptr::null(), &mut h),
             )?;
         }
         Ok(Self {
@@ -369,12 +415,13 @@ impl Graph {
         })
     }
 
-    /// Add a node built by the caller. The `op_config` pointer must reference
-    /// a fully-populated `Qnn_OpConfig_t` for the SDK version in use.
+    /// Add a node built by the caller. `op_config` must point to a
+    /// fully-populated `Qnn_OpConfig_t`; it is read and passed **by value**
+    /// to `QnnGraph_addNode`, as the header declares.
     ///
     /// # Safety
-    /// The caller vouches for the layout and lifetimes of the underlying
-    /// `OpConfig` and any tensors it references.
+    /// `op_config` must be valid for reads, and the caller vouches for the
+    /// lifetimes of the names, params and tensors it references.
     pub unsafe fn add_node_raw(&mut self, op_config: *const sys::QnnOpConfig) -> Result<()> {
         if self.finalized {
             return Err(Error::Precondition {
@@ -382,13 +429,10 @@ impl Graph {
                 msg: "graph already finalized".into(),
             });
         }
-        let i = iface(self.context.device.backend.target)?;
-        unsafe {
-            check(
-                "QnnGraph_addNode",
-                (i.graph_addNode)(self.handle, op_config),
-            )
-        }
+        let target = self.context.device.backend.target;
+        let i = iface(target)?;
+        let add = slot(target, i.graph_addNode, "QnnGraph_addNode")?;
+        unsafe { check("QnnGraph_addNode", add(self.handle, *op_config)) }
     }
 
     /// Finalizes the graph via `QnnGraph_finalize`. No-op if already finalized.
@@ -400,7 +444,11 @@ impl Graph {
         unsafe {
             check(
                 "QnnGraph_finalize",
-                (i.graph_finalize)(self.handle, std::ptr::null_mut(), std::ptr::null_mut()),
+                slot(
+                    self.context.device.backend.target,
+                    i.graph_finalize,
+                    "QnnGraph_finalize",
+                )?(self.handle, std::ptr::null_mut(), std::ptr::null_mut()),
             )?;
         }
         self.finalized = true;
@@ -430,7 +478,11 @@ impl Graph {
         unsafe {
             check(
                 "QnnGraph_execute",
-                (i.graph_execute)(
+                slot(
+                    self.context.device.backend.target,
+                    i.graph_execute,
+                    "QnnGraph_execute",
+                )?(
                     self.handle,
                     inputs,
                     n_in,
