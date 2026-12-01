@@ -78,6 +78,34 @@ impl Error {
             Self::Precondition { .. } => -2,
         }
     }
+
+    /// `true` if this is `CUDA_ERROR_NOT_SUPPORTED` — the feature is not
+    /// available on this device, platform, or driver.
+    ///
+    /// The interop wrappers ([`crate::interop`], [`crate::managed`], the
+    /// L2/limit methods here) report a capability the device attribute says
+    /// is absent, or a driver entry point the loaded driver does not export,
+    /// as this same error — so one check covers "not here".
+    #[inline]
+    pub fn is_not_supported(&self) -> bool {
+        matches!(self, Self::Driver { code, .. } if *code == CUresult::NotSupported)
+    }
+
+    /// `CUDA_ERROR_NOT_SUPPORTED` attributed to `op`.
+    #[cold]
+    pub(crate) fn not_supported(op: &'static str) -> Self {
+        Self::Driver {
+            op,
+            code: CUresult::NotSupported,
+        }
+    }
+}
+
+/// Resolve an optional driver entry point, reporting its absence as
+/// `CUDA_ERROR_NOT_SUPPORTED` (see [`Error::is_not_supported`]).
+#[inline]
+pub(crate) fn opt_sym<T>(op: &'static str, sym: Option<T>) -> Result<T> {
+    sym.ok_or_else(|| Error::not_supported(op))
 }
 
 impl std::fmt::Display for Error {
@@ -105,7 +133,7 @@ impl From<&LoadError> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[inline(always)]
-fn driver() -> Result<&'static sys::DriverFns> {
+pub(crate) fn driver() -> Result<&'static sys::DriverFns> {
     sys::fns().map_err(driver_load_err)
 }
 
@@ -120,7 +148,7 @@ fn driver_load_err(e: &'static iron_cuda_sys::LoadError) -> Error {
 }
 
 #[inline(always)]
-fn check(op: &'static str, code: CUresult) -> Result<()> {
+pub(crate) fn check(op: &'static str, code: CUresult) -> Result<()> {
     if code.is_ok() {
         Ok(())
     } else {
@@ -159,7 +187,7 @@ fn pinned_alloc_overflow() -> Error {
 
 static INIT: OnceLock<Result<()>> = OnceLock::new();
 
-fn ensure_init() -> Result<()> {
+pub(crate) fn ensure_init() -> Result<()> {
     INIT.get_or_init(|| unsafe {
         let d = driver()?;
         check("cuInit", (d.cuInit)(0))
@@ -364,6 +392,114 @@ impl Device {
                 code,
             })
         }
+    }
+
+    /// Disable peer access from this device's context to `other`. A pair that
+    /// was never enabled is not an error. Wraps `cuCtxDisablePeerAccess`.
+    pub fn disable_peer_access(&self, other: &Device) -> Result<()> {
+        self.bind()?;
+        let code = unsafe { (self.drv.cuCtxDisablePeerAccess)(other.ctx) };
+        if code == CUresult::Success || code == CUresult::PeerAccessNotEnabled {
+            Ok(())
+        } else {
+            check_err("cuCtxDisablePeerAccess", code)
+        }
+    }
+
+    /// Raw P2P link attribute from this device (source) to `dst`. Wraps
+    /// `cuDeviceGetP2PAttribute`; see [`crate::peer::link`] for the typed form.
+    pub fn p2p_attribute(&self, dst: &Device, attr: sys::CUdevice_P2PAttribute) -> Result<i32> {
+        let mut v: i32 = 0;
+        unsafe {
+            check(
+                "cuDeviceGetP2PAttribute",
+                (self.drv.cuDeviceGetP2PAttribute)(&mut v, attr, self.device, dst.device),
+            )?;
+        }
+        Ok(v)
+    }
+
+    /// PCI bus id of this device, `domain:bus:device.function` in hex (e.g.
+    /// `"0000:01:00.0"`). Wraps `cuDeviceGetPCIBusId`.
+    pub fn pci_bus_id(&self) -> Result<String> {
+        // The documented format is 13 characters plus NUL; leave headroom.
+        let mut buf = [0 as std::ffi::c_char; 64];
+        unsafe {
+            check(
+                "cuDeviceGetPCIBusId",
+                (self.drv.cuDeviceGetPCIBusId)(buf.as_mut_ptr(), buf.len() as i32, self.device),
+            )?;
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let bytes: Vec<u8> = buf[..end].iter().map(|&b| b as u8).collect();
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Ordinal of the device at PCI bus id `bus_id` (any of the forms
+    /// `cuDeviceGetByPCIBusId` accepts, e.g. `"0000:01:00.0"`). Pass the result
+    /// to [`Device::open`].
+    pub fn ordinal_by_pci_bus_id(bus_id: &str) -> Result<u32> {
+        ensure_init()?;
+        let d = driver()?;
+        let c = CString::new(bus_id).map_err(|_| Error::Precondition {
+            op: "cuDeviceGetByPCIBusId",
+            msg: "bus id contains a NUL byte".into(),
+        })?;
+        let mut dev: CUdevice = 0;
+        unsafe {
+            check(
+                "cuDeviceGetByPCIBusId",
+                (d.cuDeviceGetByPCIBusId)(&mut dev, c.as_ptr()),
+            )?;
+        }
+        Ok(dev.max(0) as u32)
+    }
+
+    /// Set a context limit on this device's primary context. Wraps
+    /// `cuCtxSetLimit`.
+    ///
+    /// The driver may round the value (persisting L2 is granular), so read it
+    /// back with [`Device::limit`]. Setting
+    /// [`CUlimit::PersistingL2CacheSize`](sys::CUlimit::PersistingL2CacheSize)
+    /// on a device whose `MAX_PERSISTING_L2_CACHE_SIZE` is 0 (pre-Ampere)
+    /// returns `CUDA_ERROR_NOT_SUPPORTED` without calling the driver.
+    pub fn set_limit(&self, limit: sys::CUlimit, value: usize) -> Result<()> {
+        if limit == sys::CUlimit::PersistingL2CacheSize
+            && self.attribute(sys::CUdevice_attribute::MaxPersistingL2CacheSize)? == 0
+        {
+            return Err(Error::not_supported("cuCtxSetLimit"));
+        }
+        self.bind()?;
+        unsafe { check("cuCtxSetLimit", (self.drv.cuCtxSetLimit)(limit, value)) }
+    }
+
+    /// Current value of a context limit on this device's primary context.
+    /// Wraps `cuCtxGetLimit`.
+    pub fn limit(&self, limit: sys::CUlimit) -> Result<usize> {
+        self.bind()?;
+        let mut v: usize = 0;
+        unsafe {
+            check("cuCtxGetLimit", (self.drv.cuCtxGetLimit)(&mut v, limit))?;
+        }
+        Ok(v)
+    }
+
+    /// Demote every persisting L2 line to normal. Wraps
+    /// `cuCtxResetPersistingL2Cache`.
+    pub fn reset_persisting_l2_cache(&self) -> Result<()> {
+        let f = opt_sym(
+            "cuCtxResetPersistingL2Cache",
+            self.drv.cuCtxResetPersistingL2Cache,
+        )?;
+        self.bind()?;
+        unsafe { check("cuCtxResetPersistingL2Cache", f()) }
+    }
+
+    /// Block until all work in this device's primary context completes.
+    /// Wraps `cuCtxSynchronize`.
+    pub fn synchronize(&self) -> Result<()> {
+        self.bind()?;
+        unsafe { check("cuCtxSynchronize", (self.drv.cuCtxSynchronize)()) }
     }
 }
 
@@ -842,6 +978,92 @@ impl Stream {
                 (self.drv.cuMemsetD8Async)(ptr, value, bytes, self.handle),
             )
         }
+    }
+
+    /// Set an L2 access-policy window on this stream: of the accesses kernels
+    /// on this stream make to `[base, base + bytes)`, a `hit_ratio` fraction
+    /// gets `hit_prop` and the rest `miss_prop`. Wraps
+    /// `cuStreamSetAttribute(CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW)`.
+    ///
+    /// `Persisting` only has effect once a persisting carve-out is reserved
+    /// with [`Device::set_limit`]`(PersistingL2CacheSize, ..)`. `bytes` is
+    /// capped by the device's `MAX_ACCESS_POLICY_WINDOW_SIZE`; a device that
+    /// reports 0 there (pre-Ampere) gets `CUDA_ERROR_NOT_SUPPORTED`. `bytes == 0`
+    /// clears the window.
+    pub fn set_access_policy_window(
+        &self,
+        base: CUdeviceptr,
+        bytes: usize,
+        hit_ratio: f32,
+        hit_prop: sys::CUaccessProperty,
+        miss_prop: sys::CUaccessProperty,
+    ) -> Result<()> {
+        const OP: &str = "cuStreamSetAttribute";
+        if !(0.0..=1.0).contains(&hit_ratio) {
+            return Err(Error::Precondition {
+                op: OP,
+                msg: format!("hit_ratio {hit_ratio} is outside [0, 1]"),
+            });
+        }
+        let max = self
+            .device
+            .attribute(sys::CUdevice_attribute::MaxAccessPolicyWindowSize)?;
+        if max <= 0 {
+            return Err(Error::not_supported(OP));
+        }
+        if bytes > max as usize {
+            return Err(Error::Precondition {
+                op: OP,
+                msg: format!("window of {bytes} bytes exceeds the device maximum of {max}"),
+            });
+        }
+        // Start from the zeroed 64-byte pad so the bytes past the window are
+        // initialised too.
+        let mut value = sys::CUstreamAttrValue::default();
+        value.accessPolicyWindow = sys::CUaccessPolicyWindow {
+            base_ptr: base as usize as *mut c_void,
+            num_bytes: bytes,
+            hitRatio: hit_ratio,
+            hitProp: hit_prop,
+            missProp: miss_prop,
+        };
+        // SAFETY: the union is fully initialised for the attribute's member,
+        // and the driver only records `base_ptr` as an address.
+        unsafe { self.set_attribute_raw(sys::CUstreamAttrID::AccessPolicyWindow, &value) }
+    }
+
+    /// The stream's current L2 access-policy window. Wraps
+    /// `cuStreamGetAttribute(CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW)`.
+    pub fn access_policy_window(&self) -> Result<sys::CUaccessPolicyWindow> {
+        let v = self.attribute_raw(sys::CUstreamAttrID::AccessPolicyWindow)?;
+        // SAFETY: the driver wrote the access-policy member; every bit pattern
+        // of its fields (pointer, size, f32, u32 newtypes) is valid.
+        Ok(unsafe { v.accessPolicyWindow })
+    }
+
+    /// Read a stream attribute. Wraps `cuStreamGetAttribute`. Which union
+    /// member is meaningful depends on `id`.
+    pub fn attribute_raw(&self, id: sys::CUstreamAttrID) -> Result<sys::CUstreamAttrValue> {
+        let f = opt_sym("cuStreamGetAttribute", self.drv.cuStreamGetAttribute)?;
+        let mut v = sys::CUstreamAttrValue::default();
+        unsafe {
+            check("cuStreamGetAttribute", f(self.handle, id, &mut v))?;
+        }
+        Ok(v)
+    }
+
+    /// Set a stream attribute. Wraps `cuStreamSetAttribute`.
+    ///
+    /// # Safety
+    /// `value` must hold the union member that `id` selects, with values the
+    /// driver accepts for it (e.g. a live `CUevent` where one is expected).
+    pub unsafe fn set_attribute_raw(
+        &self,
+        id: sys::CUstreamAttrID,
+        value: &sys::CUstreamAttrValue,
+    ) -> Result<()> {
+        let f = opt_sym("cuStreamSetAttribute", self.drv.cuStreamSetAttribute)?;
+        check("cuStreamSetAttribute", f(self.handle, id, value))
     }
 }
 
