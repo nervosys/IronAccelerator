@@ -18,6 +18,7 @@
 //! - [`graph`], [`launch`], [`peer`], [`pinned`], [`streams`],
 //!   [`events`], [`alloc`] — driver-level primitives
 //! - [`observe`], [`profile`], [`cupti`] — NVTX / profiler hooks
+//! - [`nvdec`], [`nvenc`] — NVDEC / NVENC fixed-function video engines
 //! - [`cudarc_compat`] — drop-in compatibility surface for cudarc users
 //! - [`sys`] — the raw FFI re-export for callers that need it
 //!
@@ -74,6 +75,8 @@ pub mod graph;
 pub mod kernel;
 pub mod launch;
 pub mod nccl;
+pub mod nvdec;
+pub mod nvenc;
 pub mod observe;
 pub mod peer;
 pub mod pinned;

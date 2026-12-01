@@ -43,6 +43,8 @@
 //! | [`nccl`]      | `libnccl`          | Collectives                             |
 //! | [`nvtx`]      | `libnvToolsExt`    | Profiler ranges/marks                   |
 //! | [`cupti`]     | `libcupti`         | Profiling/tracing activity records      |
+//! | [`nvdec`]     | `libnvcuvid` / `nvcuvid` | NVDEC video decode engines + bitstream parser |
+//! | [`nvenc`]     | `libnvidia-encode` / `nvEncodeAPI64` | NVENC video encode engines |
 //!
 //! ## Documentation policy
 //!
@@ -76,6 +78,8 @@ pub mod cutensor;
 pub mod driver;
 pub mod loader;
 pub mod nccl;
+pub mod nvdec;
+pub mod nvenc;
 pub mod nvrtc;
 pub mod nvtx;
 
