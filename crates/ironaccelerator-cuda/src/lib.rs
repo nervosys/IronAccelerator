@@ -18,6 +18,8 @@
 //! - [`graph`], [`launch`], [`peer`], [`pinned`], [`streams`],
 //!   [`events`], [`alloc`] — driver-level primitives
 //! - [`observe`], [`profile`], [`cupti`] — NVTX / profiler hooks
+//! - [`nvml`] — GPU telemetry (temperature, power, clocks, PCIe/NVLink, ECC)
+//!   and root-only clock / power / ECC / mode control via NVML
 //! - [`cudarc_compat`] — drop-in compatibility surface for cudarc users
 //! - [`sys`] — the raw FFI re-export for callers that need it
 //!
@@ -34,6 +36,8 @@
 //! | record + measure GPU time                  | [`events::Timer`] (or [`drv::TimingEvent`] directly)         |
 //! | capture & replay a stream as a CUDA graph  | [`drv::Stream::begin_capture`] → [`drv::GraphExec`]          |
 //! | call cuBLASLt / cuDNN / cuFFT / NCCL       | the matching `blas`/`cudnn`/`fft`/`nccl` module              |
+//! | read GPU temperature / power / clocks      | [`nvml::NvmlDevice`] (via [`nvml::NvmlDevice::from_cuda`])   |
+//! | lock clocks / cap power / toggle ECC       | [`nvml::NvmlDevice`] `set_*` methods (root/admin only)       |
 //! | drop down to raw FFI                       | [`sys`] (re-exports [`iron_cuda_sys`])                       |
 //!
 //! ## Performance posture
@@ -74,6 +78,7 @@ pub mod graph;
 pub mod kernel;
 pub mod launch;
 pub mod nccl;
+pub mod nvml;
 pub mod observe;
 pub mod peer;
 pub mod pinned;

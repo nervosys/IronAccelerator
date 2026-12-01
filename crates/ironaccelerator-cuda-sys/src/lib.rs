@@ -43,6 +43,7 @@
 //! | [`nccl`]      | `libnccl`          | Collectives                             |
 //! | [`nvtx`]      | `libnvToolsExt`    | Profiler ranges/marks                   |
 //! | [`cupti`]     | `libcupti`         | Profiling/tracing activity records      |
+//! | [`nvml`]      | `libnvidia-ml` / `nvml` | GPU telemetry and clock/power/ECC control (ships with the driver) |
 //!
 //! ## Documentation policy
 //!
@@ -76,6 +77,7 @@ pub mod cutensor;
 pub mod driver;
 pub mod loader;
 pub mod nccl;
+pub mod nvml;
 pub mod nvrtc;
 pub mod nvtx;
 
