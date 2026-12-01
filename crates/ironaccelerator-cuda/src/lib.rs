@@ -21,6 +21,7 @@
 //! - [`observe`], [`profile`], [`cupti`] — NVTX / profiler hooks
 //! - [`nvml`] — GPU telemetry (temperature, power, clocks, PCIe/NVLink, ECC)
 //!   and root-only clock / power / ECC / mode control via NVML
+//! - [`nvdec`], [`nvenc`] — NVDEC / NVENC fixed-function video engines
 //! - [`cudarc_compat`] — drop-in compatibility surface for cudarc users
 //! - [`sys`] — the raw FFI re-export for callers that need it
 //!
@@ -83,6 +84,8 @@ pub mod kernel;
 pub mod launch;
 pub mod managed;
 pub mod nccl;
+pub mod nvdec;
+pub mod nvenc;
 pub mod nvml;
 pub mod observe;
 pub mod peer;
