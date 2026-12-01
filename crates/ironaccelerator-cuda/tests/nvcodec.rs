@@ -5,7 +5,7 @@
 //!
 //! Run with: `cargo test -p ironaccelerator-cuda --test nvcodec -- --nocapture`.
 
-use ironaccelerator_cuda::drv::Device;
+use ironaccelerator_cuda::drv::{Device, DeviceBuf, Stream};
 use ironaccelerator_cuda::nvdec::{
     ChromaFormat, Codec as DecCodec, Decoder, DecoderCaps, DecoderConfig, DisplayInfo,
     ParserHandler, PicParams, VideoFormat, VideoParser,
@@ -280,10 +280,15 @@ fn encode_hevc_argb_from_device() {
     let argb: Vec<u8> = (0..W * H)
         .flat_map(|i| [(i % W) as u8, (i / W) as u8, 0x80, 0xff])
         .collect();
-    let buf = RawBuf::from_host(&dev, &argb);
+    // `DeviceBuf::alloc_unpooled` (plain `cuMemAlloc`) is the safe-crate
+    // allocation NVENC accepts; pool memory is rejected.
+    let stream = Stream::new(dev.clone()).unwrap();
+    let mut buf = DeviceBuf::<u8>::alloc_unpooled(stream, argb.len()).unwrap();
+    assert!(!buf.is_stream_ordered());
+    buf.copy_from_host_sync(&argb).unwrap();
     let mut total = 0;
     for f in 0..3 {
-        for pk in unsafe { enc.encode(buf.0, W * 4, f, f == 0) }.unwrap() {
+        for pk in unsafe { enc.encode(buf.device_ptr(), W * 4, f, f == 0) }.unwrap() {
             assert!(starts_with_start_code(&pk.data));
             total += pk.data.len();
         }

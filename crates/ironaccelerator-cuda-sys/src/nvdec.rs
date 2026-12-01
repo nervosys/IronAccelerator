@@ -13,7 +13,7 @@
 //! bytes) and [`CUVIDSOURCEDATAPACKET`] (24 vs 32 bytes) differ per OS.
 //!
 //! Status codes are the driver's [`CUresult`]. C enums that appear as struct
-//! fields — read *or* written — are [`ffi_code!`] `u32` newtypes, so a zeroed
+//! fields — read *or* written — are `ffi_code!` `u32` newtypes, so a zeroed
 //! struct and any value the library writes back are both valid.
 //!
 //! Codec-specific picture parameters (`CUVIDH264PICPARAMS`, …) are produced

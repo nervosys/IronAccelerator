@@ -37,7 +37,7 @@ fn need_sym<T>(op: &'static str, sym: Option<T>) -> Result<T> {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// Virtual-memory allocation (unlocks encrypted memory + multicast binding)
+// Virtual-memory allocation (exportable handles + multicast binding)
 // ════════════════════════════════════════════════════════════════════════════
 
 /// RAII wrapper around `CUmemGenericAllocationHandle`. Physical backing only;
@@ -93,12 +93,17 @@ mod win32 {
 }
 
 /// Options for [`PhysicalAlloc::with_options`]. `Default` is what
-/// [`PhysicalAlloc::new`]`(.., false)` requests.
+/// [`PhysicalAlloc::new`] requests.
 #[derive(Clone, Copy, Debug)]
 pub struct PhysicalAllocOptions {
-    /// Request the `CU_MEM_CREATE_USAGE_ENCRYPT` usage bit (see
-    /// [`PhysicalAlloc::new`]).
-    pub encrypted: bool,
+    /// `allocFlags.usage`: an OR of the `CU_MEM_CREATE_USAGE_*` bits
+    /// ([`sys::CU_MEM_CREATE_USAGE_TILE_POOL`],
+    /// [`sys::CU_MEM_CREATE_USAGE_HW_DECOMPRESS`],
+    /// [`sys::CU_MEM_CREATE_USAGE_GPU_DIRECT_RDMA_OVER_PCIE`]). `0` for
+    /// ordinary memory. There is no "encrypted" bit: on a device in
+    /// confidential-computing mode every allocation is protected by the
+    /// firmware without a request flag.
+    pub usage: u16,
     /// Shareable OS handle type the allocation must be exportable as
     /// (`CUmemAllocationProp::requestedHandleTypes`). Export it afterwards
     /// with [`crate::interop::export_shareable`]. Check the matching
@@ -113,7 +118,7 @@ pub struct PhysicalAllocOptions {
 impl Default for PhysicalAllocOptions {
     fn default() -> Self {
         Self {
-            encrypted: false,
+            usage: 0,
             handle_type: sys::CUmemAllocationHandleType::None,
             gpu_direct_rdma_capable: false,
         }
@@ -121,18 +126,11 @@ impl Default for PhysicalAllocOptions {
 }
 
 impl PhysicalAlloc {
-    /// Allocate `bytes` of physical backing on `device`. If `encrypted` is
-    /// true, the driver allocates from a confidential-computing region — only
-    /// succeeds on suitably-attested devices (CC mode, Hopper/Blackwell).
-    pub fn new(device: Arc<drv::Device>, bytes: usize, encrypted: bool) -> Result<Self> {
-        Self::with_options(
-            device,
-            bytes,
-            &PhysicalAllocOptions {
-                encrypted,
-                ..Default::default()
-            },
-        )
+    /// Allocate `bytes` of ordinary physical backing on `device` (rounded up
+    /// to the allocation granularity). Use [`PhysicalAlloc::with_options`] for
+    /// exportable handles, RDMA, or `CU_MEM_CREATE_USAGE_*` bits.
+    pub fn new(device: Arc<drv::Device>, bytes: usize) -> Result<Self> {
+        Self::with_options(device, bytes, &PhysicalAllocOptions::default())
     }
 
     /// Allocate `bytes` of physical backing on `device` with explicit
@@ -165,11 +163,7 @@ impl PhysicalAlloc {
             },
             alloc_flags: sys::CUmemAllocationPropFlags {
                 gpu_direct_rdma_capable: opts.gpu_direct_rdma_capable as u8,
-                usage: if opts.encrypted {
-                    sys::CU_MEM_CREATE_USAGE_ENCRYPT as u16
-                } else {
-                    0
-                },
+                usage: opts.usage,
                 ..Default::default()
             },
         };

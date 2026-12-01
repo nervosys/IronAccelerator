@@ -56,11 +56,11 @@ Out of scope:
 
 ## Cryptographic posture
 
-IronAccelerator implements no cryptographic primitives. It exposes flags
-that route to the underlying vendor's confidential-computing surface (for
-example NVIDIA Hopper/Blackwell CC mode via `cuMemCreate` with
-`CU_MEM_CREATE_USAGE_ENCRYPT`), but the cryptographic boundary is the
-device firmware, not this crate. See [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md)
+IronAccelerator implements no cryptographic primitives. On devices running
+in a vendor confidential-computing mode (for example NVIDIA Hopper/Blackwell
+CC mode) memory protection is applied by the device firmware to every
+allocation; IronAccelerator requests nothing special and the cryptographic
+boundary is the firmware, not this crate. See [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md)
 for the full FIPS 140-3 and CMMC 2.0 disposition.
 
 ## Supply-chain integrity

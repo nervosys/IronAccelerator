@@ -659,9 +659,12 @@ impl Encoder {
     ///
     /// The device buffer is registered with NVENC on first use and stays
     /// registered for the session. It must be an ordinary device allocation
-    /// (`cuMemAlloc` / `cuMemAllocPitch`): stream-ordered pool memory
-    /// (`cuMemAllocAsync`, which [`DeviceBuf`](crate::drv::DeviceBuf) uses) is
-    /// rejected by the driver with `NV_ENC_ERR_RESOURCE_REGISTER_FAILED`. Returns the packets that became ready —
+    /// (`cuMemAlloc` / `cuMemAllocPitch`, or
+    /// [`DeviceBuf::alloc_unpooled`](crate::drv::DeviceBuf::alloc_unpooled)):
+    /// stream-ordered pool memory (`cuMemAllocAsync`, which
+    /// [`DeviceBuf::alloc`](crate::drv::DeviceBuf::alloc) uses) is rejected by
+    /// the driver with `NV_ENC_ERR_RESOURCE_REGISTER_FAILED`. Returns the
+    /// packets that became ready —
     /// possibly none while the encoder holds frames back for B-frame
     /// reordering. Set `force_idr` to force an IDR picture.
     ///

@@ -108,8 +108,8 @@ enforcement lives in the device firmware, not in IronAccelerator:
 
 | Symbol                                | Owner                  | Notes                                                                                                              |
 | ------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `CU_MEM_CREATE_USAGE_ENCRYPT`         | NVIDIA driver          | Routes a `cuMemCreate` allocation to a confidential-computing memory region on Hopper / Blackwell CC-mode devices. |
-| `PhysicalAlloc::with_encrypted_usage` | `ironaccelerator-cuda` | Thin Rust wrapper that sets the flag above. Generates no crypto, holds no key material.                           |
+| CC mode (no request flag)             | NVIDIA driver/firmware | On Hopper / Blackwell devices in confidential-computing mode every allocation is protected by the firmware; `cuMemCreate` has no per-allocation encrypt bit (CUDA 13.5 `cuda.h`). |
+| `PhysicalAlloc` / `PhysicalAllocOptions` | `ironaccelerator-cuda` | Thin Rust wrapper over `cuMemCreate`. Generates no crypto, holds no key material.                                |
 
 The cryptographic boundary on systems that use these flags is the **NVIDIA
 H100 / B100 firmware**, which has its own CMVP submission. IronAccelerator

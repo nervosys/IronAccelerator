@@ -198,14 +198,6 @@ pub enum CUmemAllocationHandleType {
     Fabric = 8,
 }
 
-/// Flags bit-field for `CUmemAllocationProp`. CUDA 13 adds the bit for
-/// confidential-computing / encrypted memory regions.
-///
-/// **Header mismatch:** CUDA 13.5 `cuda.h` defines no `ENCRYPT` usage bit;
-/// `0x2` there is [`CU_MEM_CREATE_USAGE_HW_DECOMPRESS`]. Kept for API
-/// compatibility pending review.
-pub const CU_MEM_CREATE_USAGE_ENCRYPT: u32 = 1 << 1;
-
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct CUmemLocation {
@@ -228,7 +220,7 @@ pub struct CUmemAllocationProp {
 pub struct CUmemAllocationPropFlags {
     pub compression_type: u8,
     pub gpu_direct_rdma_capable: u8,
-    pub usage: u16, // bitfield — OR of CU_MEM_CREATE_USAGE_* (encrypted, etc.)
+    pub usage: u16, // bitfield — OR of CU_MEM_CREATE_USAGE_*
     pub reserved: [u8; 4],
 }
 
@@ -1148,7 +1140,7 @@ pub struct DriverFns {
 
     // ── Optional / CUDA 12.3+ additions. All loaded via sym_opt so the crate
     // ── still links on older drivers; callers probe with `is_some()`.
-    /// Virtual-memory allocation — physical backing. Needed for encrypted
+    /// Virtual-memory allocation — physical backing. Needed for exportable
     /// and multicast-bindable memory.
     pub cuMemCreate: Option<
         unsafe extern "C" fn(

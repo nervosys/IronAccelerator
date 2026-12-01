@@ -301,7 +301,7 @@ fn vmm_shareable_handle_export_import_round_trip() {
     let kind = native_handle_type();
     if !interop::supports_handle_type(&dev, kind) {
         // Without the capability the export reports NotSupported.
-        let plain = PhysicalAlloc::new(dev.clone(), 1 << 20, false).unwrap();
+        let plain = PhysicalAlloc::new(dev.clone(), 1 << 20).unwrap();
         let e = interop::export_shareable(&plain, kind).unwrap_err();
         assert!(e.is_not_supported(), "{e}");
         println!("{kind:?} shareable handles: NotSupported ({e})");

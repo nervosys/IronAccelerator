@@ -1391,6 +1391,9 @@ pub struct DeviceBuf<T: Repr> {
     stream: Arc<Stream>,
     ptr: CUdeviceptr,
     len: usize,
+    /// `true`: stream-ordered (`cuMemAllocAsync` / pool), freed with
+    /// `cuMemFreeAsync`. `false`: `cuMemAlloc`, freed with `cuMemFree`.
+    stream_ordered: bool,
     _marker: PhantomData<T>,
 }
 
@@ -1403,6 +1406,7 @@ impl<T: Repr> DeviceBuf<T> {
                 stream,
                 ptr: 0,
                 len: 0,
+                stream_ordered: true,
                 _marker: PhantomData,
             });
         }
@@ -1422,8 +1426,45 @@ impl<T: Repr> DeviceBuf<T> {
             stream,
             ptr,
             len,
+            stream_ordered: true,
             _marker: PhantomData,
         })
+    }
+
+    /// Allocate `len` elements with plain `cuMemAlloc` instead of the
+    /// stream-ordered pool, leaving the memory uninitialised.
+    ///
+    /// Use this for memory handed to an API that refuses stream-ordered
+    /// (memory-pool) allocations — notably NVENC input registration
+    /// ([`crate::nvenc`]) and some third-party registration paths. The
+    /// allocation is synchronous and slower than [`DeviceBuf::alloc`]; on drop
+    /// the buffer synchronizes its stream, then calls `cuMemFree`.
+    pub fn alloc_unpooled(stream: Arc<Stream>, len: usize) -> Result<Self> {
+        let Some(bytes) = len.checked_mul(std::mem::size_of::<T>()) else {
+            return Err(alloc_overflow());
+        };
+        let mut ptr: CUdeviceptr = 0;
+        if bytes != 0 {
+            stream.device.bind()?;
+            unsafe {
+                check("cuMemAlloc_v2", (stream.drv.cuMemAlloc_v2)(&mut ptr, bytes))?;
+            }
+        }
+        Ok(Self {
+            stream,
+            ptr,
+            len,
+            stream_ordered: false,
+            _marker: PhantomData,
+        })
+    }
+
+    /// `true` if this buffer came from the stream-ordered allocator
+    /// (`cuMemAllocAsync` or an [`AsyncMemPool`]); `false` for
+    /// [`DeviceBuf::alloc_unpooled`].
+    #[inline]
+    pub fn is_stream_ordered(&self) -> bool {
+        self.stream_ordered
     }
 
     /// Allocate `len` elements from an explicit [`AsyncMemPool`], leaving the
@@ -1445,6 +1486,7 @@ impl<T: Repr> DeviceBuf<T> {
                 stream,
                 ptr: 0,
                 len: 0,
+                stream_ordered: true,
                 _marker: PhantomData,
             });
         }
@@ -1462,6 +1504,7 @@ impl<T: Repr> DeviceBuf<T> {
             stream,
             ptr,
             len,
+            stream_ordered: true,
             _marker: PhantomData,
         })
     }
@@ -1893,6 +1936,7 @@ impl<T: Repr> DeviceBuf<T> {
             stream,
             ptr,
             len,
+            stream_ordered: true,
             _marker: PhantomData,
         }
     }
@@ -1953,6 +1997,7 @@ impl<T: Repr> DeviceBuf<T> {
             stream: self.stream.clone(),
             ptr: self.ptr,
             len: bytes / us,
+            stream_ordered: self.stream_ordered,
             _marker: PhantomData,
         };
         std::mem::forget(self);
@@ -1966,7 +2011,14 @@ impl<T: Repr> Drop for DeviceBuf<T> {
         if self.ptr != 0 {
             // Driver was guaranteed loaded when `self.stream` was created.
             unsafe {
-                let _ = (self.stream.drv.cuMemFreeAsync)(self.ptr, self.stream.handle);
+                if self.stream_ordered {
+                    let _ = (self.stream.drv.cuMemFreeAsync)(self.ptr, self.stream.handle);
+                } else {
+                    // `cuMemFree` is not stream-ordered: wait for queued work
+                    // that may still touch the buffer.
+                    let _ = (self.stream.drv.cuStreamSynchronize)(self.stream.handle);
+                    let _ = (self.stream.drv.cuMemFree_v2)(self.ptr);
+                }
             }
         }
     }
