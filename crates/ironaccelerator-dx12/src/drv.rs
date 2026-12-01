@@ -756,6 +756,10 @@ pub fn open(ordinal: u32) -> Option<Device> {
 }
 
 #[cfg(test)]
+#[path = "header_values/drv.rs"]
+pub(crate) mod header_values;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

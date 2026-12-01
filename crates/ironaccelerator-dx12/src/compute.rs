@@ -77,6 +77,8 @@ const HEAP_TYPE_UPLOAD: u32 = 2;
 const HEAP_TYPE_READBACK: u32 = 3;
 
 const RESOURCE_DIMENSION_BUFFER: u32 = 1;
+/// `DXGI_FORMAT_UNKNOWN` — buffers are typeless.
+const DXGI_FORMAT_UNKNOWN: u32 = 0;
 const TEXTURE_LAYOUT_ROW_MAJOR: u32 = 1;
 const RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS: u32 = 0x4;
 
@@ -85,6 +87,9 @@ const RESOURCE_STATE_UNORDERED_ACCESS: u32 = 0x8;
 const RESOURCE_STATE_COPY_DEST: u32 = 0x400;
 const RESOURCE_STATE_COPY_SOURCE: u32 = 0x800;
 const RESOURCE_STATE_GENERIC_READ: u32 = 0xAC3;
+
+const RESOURCE_BARRIER_TYPE_TRANSITION: u32 = 0;
+const RESOURCE_BARRIER_ALL_SUBRESOURCES: u32 = 0xffff_ffff;
 
 /// `D3D12_ROOT_PARAMETER_TYPE`: DESCRIPTOR_TABLE 0, 32BIT_CONSTANTS 1, CBV 2,
 /// SRV 3, UAV 4. Getting this off by one silently builds a root signature that
@@ -551,7 +556,7 @@ impl Context {
             height: 1,
             depth_or_array_size: 1,
             mip_levels: 1,
-            format: 0,
+            format: DXGI_FORMAT_UNKNOWN,
             sample_count: 1,
             sample_quality: 0,
             layout: TEXTURE_LAYOUT_ROW_MAJOR,
@@ -777,10 +782,10 @@ impl Context {
             return;
         }
         let b = ResourceBarrier {
-            type_: 0,
+            type_: RESOURCE_BARRIER_TYPE_TRANSITION,
             flags: 0,
             resource: buf.as_raw(),
-            subresource: 0xffff_ffff,
+            subresource: RESOURCE_BARRIER_ALL_SUBRESOURCES,
             state_before: before,
             state_after: after,
             _pad: 0,
@@ -918,6 +923,10 @@ impl ironaccelerator_core::ComputeDevice for Context {
         buffer.len_bytes()
     }
 }
+
+#[cfg(test)]
+#[path = "header_values/compute.rs"]
+mod header_values;
 
 #[cfg(test)]
 mod tests {
