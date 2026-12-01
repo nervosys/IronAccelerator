@@ -170,7 +170,7 @@ unsafe impl Sync for CUgraphNode {}
 
 /// `CUmemAllocationType`.
 #[repr(u32)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CUmemAllocationType {
     Invalid = 0,
     Pinned = 1,
@@ -178,7 +178,7 @@ pub enum CUmemAllocationType {
 
 /// `CUmemLocationType`.
 #[repr(u32)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CUmemLocationType {
     Invalid = 0,
     Device = 1,
@@ -189,7 +189,7 @@ pub enum CUmemLocationType {
 
 /// `CUmemAllocationHandleType`.
 #[repr(u32)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CUmemAllocationHandleType {
     None = 0,
     PosixFileDescriptor = 1,
@@ -200,6 +200,10 @@ pub enum CUmemAllocationHandleType {
 
 /// Flags bit-field for `CUmemAllocationProp`. CUDA 13 adds the bit for
 /// confidential-computing / encrypted memory regions.
+///
+/// **Header mismatch:** CUDA 13.5 `cuda.h` defines no `ENCRYPT` usage bit;
+/// `0x2` there is [`CU_MEM_CREATE_USAGE_HW_DECOMPRESS`]. Kept for API
+/// compatibility pending review.
 pub const CU_MEM_CREATE_USAGE_ENCRYPT: u32 = 1 << 1;
 
 #[repr(C)]
@@ -351,6 +355,10 @@ ffi_code! {
         NoBinaryForGpu = 209,
         AlreadyAcquired = 210,
         NotMapped = 211,
+        /// `CUDA_ERROR_UNSUPPORTED_LIMIT` — the `CUlimit` is not supported.
+        UnsupportedLimit = 215,
+        /// `CUDA_ERROR_PEER_ACCESS_UNSUPPORTED`.
+        PeerAccessUnsupported = 217,
         InvalidSource = 300,
         FileNotFound = 301,
         SharedObjectSymbolNotFound = 302,
@@ -364,9 +372,17 @@ ffi_code! {
         LaunchOutOfResources = 701,
         LaunchTimeout = 702,
         PeerAccessAlreadyEnabled = 704,
+        /// `CUDA_ERROR_PEER_ACCESS_NOT_ENABLED` — `cuCtxDisablePeerAccess` on a
+        /// pair that was never enabled.
+        PeerAccessNotEnabled = 705,
         ContextIsDestroyed = 709,
         /// `CUDA_ERROR_LAUNCH_FAILED` — an exception occurred on the device.
         LaunchFailed = 719,
+        /// `CUDA_ERROR_NOT_PERMITTED`.
+        NotPermitted = 800,
+        /// `CUDA_ERROR_NOT_SUPPORTED` — the operation is not supported on this
+        /// device / platform (e.g. IPC or dma-buf on Windows).
+        NotSupported = 801,
         StreamCaptureUnsupported = 900,
         Unknown = 999,
     }
@@ -426,6 +442,29 @@ pub enum CUdevice_attribute {
     ManagedMemory = 83,
     MultiGpuBoard = 84,
     MemoryPoolsSupported = 115,
+    // ── P2P / GPUDirect RDMA / dma-buf / UVM / L2 (CUDA 13.5 `cuda.h`) ──
+    HostNativeAtomicSupported = 86,
+    PageableMemoryAccess = 88,
+    CanUseHostPointerForRegisteredMem = 91,
+    DirectManagedMemAccessFromHost = 101,
+    VirtualMemoryManagementSupported = 102,
+    HandleTypePosixFileDescriptorSupported = 103,
+    HandleTypeWin32HandleSupported = 104,
+    HandleTypeWin32KmtHandleSupported = 105,
+    MaxPersistingL2CacheSize = 108,
+    MaxAccessPolicyWindowSize = 109,
+    GpuDirectRdmaWithCudaVmmSupported = 110,
+    GpuDirectRdmaSupported = 116,
+    /// Bitmask of `CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_*`.
+    GpuDirectRdmaFlushWritesOptions = 117,
+    /// A [`CUGPUDirectRDMAWritesOrdering`] value.
+    GpuDirectRdmaWritesOrdering = 118,
+    MempoolSupportedHandleTypes = 119,
+    DmaBufSupported = 124,
+    IpcEventSupported = 125,
+    HandleTypeFabricSupported = 128,
+    MulticastSupported = 132,
+    MpsEnabled = 133,
 }
 
 #[repr(u32)]
@@ -570,6 +609,341 @@ pub struct CUuuid {
 
 pub const CU_STREAM_DEFAULT: u32 = 0x0;
 pub const CU_STREAM_NON_BLOCKING: u32 = 0x1;
+
+// ── IPC, shareable handles, dma-buf, pointer attributes ─────────────────────
+//
+// Every value below is transcribed from CUDA 13.5 `cuda.h`.
+
+/// `CU_IPC_HANDLE_SIZE` — byte size of an IPC event / memory handle.
+pub const CU_IPC_HANDLE_SIZE: usize = 64;
+
+/// `CUipcMemHandle` (`CUipcMemHandle_st`): opaque 64-byte handle naming a
+/// device allocation for another process. Passed **by value** to
+/// `cuIpcOpenMemHandle_v2`.
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub struct CUipcMemHandle {
+    pub reserved: [c_char; CU_IPC_HANDLE_SIZE],
+}
+
+/// `CUipcEventHandle` (`CUipcEventHandle_st`): opaque 64-byte handle naming an
+/// interprocess event. Passed **by value** to `cuIpcOpenEventHandle`.
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub struct CUipcEventHandle {
+    pub reserved: [c_char; CU_IPC_HANDLE_SIZE],
+}
+
+impl Default for CUipcMemHandle {
+    fn default() -> Self {
+        Self {
+            reserved: [0; CU_IPC_HANDLE_SIZE],
+        }
+    }
+}
+impl Default for CUipcEventHandle {
+    fn default() -> Self {
+        Self {
+            reserved: [0; CU_IPC_HANDLE_SIZE],
+        }
+    }
+}
+impl std::fmt::Debug for CUipcMemHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CUipcMemHandle([..64])")
+    }
+}
+impl std::fmt::Debug for CUipcEventHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CUipcEventHandle([..64])")
+    }
+}
+
+/// `CUmemFabricHandle` (`CUmemFabricHandle_st`): the 64-byte shareable handle
+/// written by `cuMemExportToShareableHandle` for `CU_MEM_HANDLE_TYPE_FABRIC`.
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub struct CUmemFabricHandle {
+    pub data: [u8; CU_IPC_HANDLE_SIZE],
+}
+impl Default for CUmemFabricHandle {
+    fn default() -> Self {
+        Self {
+            data: [0; CU_IPC_HANDLE_SIZE],
+        }
+    }
+}
+impl std::fmt::Debug for CUmemFabricHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CUmemFabricHandle([..64])")
+    }
+}
+
+/// `CUipcMem_flags::CU_IPC_MEM_LAZY_ENABLE_PEER_ACCESS` — the only flag
+/// `cuIpcOpenMemHandle_v2` accepts.
+pub const CU_IPC_MEM_LAZY_ENABLE_PEER_ACCESS: c_uint = 0x1;
+
+/// `CUmemAttach_flags` — `cuMemAllocManaged` / `cuStreamAttachMemAsync`.
+pub const CU_MEM_ATTACH_GLOBAL: c_uint = 0x1;
+/// See [`CU_MEM_ATTACH_GLOBAL`].
+pub const CU_MEM_ATTACH_HOST: c_uint = 0x2;
+/// See [`CU_MEM_ATTACH_GLOBAL`].
+pub const CU_MEM_ATTACH_SINGLE: c_uint = 0x4;
+
+/// `CU_DEVICE_CPU` — the device ordinal standing for the host in managed-
+/// memory advice / prefetch / range attributes.
+pub const CU_DEVICE_CPU: CUdevice = -1;
+/// `CU_DEVICE_INVALID` — "no device", as reported by range attributes.
+pub const CU_DEVICE_INVALID: CUdevice = -2;
+
+/// `CUmemAccess_flags` values, as written by `cuMemGetAccess` (it writes an
+/// `unsigned long long`, so these are plain integers).
+pub const CU_MEM_ACCESS_FLAGS_PROT_NONE: u64 = 0x0;
+/// See [`CU_MEM_ACCESS_FLAGS_PROT_NONE`].
+pub const CU_MEM_ACCESS_FLAGS_PROT_READ: u64 = 0x1;
+/// See [`CU_MEM_ACCESS_FLAGS_PROT_NONE`].
+pub const CU_MEM_ACCESS_FLAGS_PROT_READWRITE: u64 = 0x3;
+
+/// `CUmemAllocationProp::allocFlags::usage` bits (`CU_MEM_CREATE_USAGE_*`).
+pub const CU_MEM_CREATE_USAGE_TILE_POOL: u16 = 0x1;
+/// See [`CU_MEM_CREATE_USAGE_TILE_POOL`].
+pub const CU_MEM_CREATE_USAGE_HW_DECOMPRESS: u16 = 0x2;
+/// See [`CU_MEM_CREATE_USAGE_TILE_POOL`].
+pub const CU_MEM_CREATE_USAGE_GPU_DIRECT_RDMA_OVER_PCIE: u16 = 0x4;
+
+/// `CUmemRangeHandleType` — handle kinds for `cuMemGetHandleForAddressRange`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CUmemRangeHandleType {
+    DmaBufFd = 0x1,
+}
+
+/// `CUmemRangeFlags::CU_MEM_RANGE_FLAG_DMA_BUF_MAPPING_TYPE_PCIE`.
+pub const CU_MEM_RANGE_FLAG_DMA_BUF_MAPPING_TYPE_PCIE: u64 = 0x1;
+
+/// `CUpointer_attribute` — passed in to `cuPointerGetAttribute` /
+/// `cuPointerSetAttribute`. The driver writes raw data (ints, pointers,
+/// `u64`s) for each, not this enum.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum CUpointer_attribute {
+    Context = 1,
+    MemoryType = 2,
+    DevicePointer = 3,
+    HostPointer = 4,
+    P2pTokens = 5,
+    SyncMemops = 6,
+    BufferId = 7,
+    IsManaged = 8,
+    DeviceOrdinal = 9,
+    IsLegacyCudaIpcCapable = 10,
+    RangeStartAddr = 11,
+    RangeSize = 12,
+    Mapped = 13,
+    AllowedHandleTypes = 14,
+    IsGpuDirectRdmaCapable = 15,
+    AccessFlags = 16,
+    MempoolHandle = 17,
+    MappingSize = 18,
+    MappingBaseAddr = 19,
+    MemoryBlockId = 20,
+    IsHwDecompressCapable = 21,
+    LocalityDomainOrdinal = 22,
+}
+
+ffi_code! {
+    /// `CUmemorytype` — written by `cuPointerGetAttribute(MEMORY_TYPE)`.
+    pub struct CUmemorytype {
+        Host = 0x01,
+        Device = 0x02,
+        Array = 0x03,
+        Unified = 0x04,
+    }
+}
+
+/// `CUdevice_P2PAttribute` — passed in to `cuDeviceGetP2PAttribute`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum CUdevice_P2PAttribute {
+    /// Relative performance of the link (lower is better).
+    PerformanceRank = 0x01,
+    /// P2P access is enabled-able.
+    AccessSupported = 0x02,
+    /// Native atomics over the link are supported.
+    NativeAtomicSupported = 0x03,
+    /// Accessing CUDA arrays over the link is supported. The header also
+    /// names this value `CU_DEVICE_P2P_ATTRIBUTE_ACCESS_ACCESS_SUPPORTED`.
+    CudaArrayAccessSupported = 0x04,
+    /// Only a subset of native atomics is supported over the link.
+    OnlyPartialNativeAtomicSupported = 0x05,
+}
+
+/// `CUflushGPUDirectRDMAWritesOptions` bits, as reported by
+/// `CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_FLUSH_WRITES_OPTIONS`.
+pub const CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_HOST: i32 = 1 << 0;
+/// See [`CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_HOST`].
+pub const CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_MEMOPS: i32 = 1 << 1;
+
+ffi_code! {
+    /// `CUGPUDirectRDMAWritesOrdering` — value of
+    /// `CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WRITES_ORDERING`.
+    pub struct CUGPUDirectRDMAWritesOrdering {
+        None = 0,
+        Owner = 100,
+        AllDevices = 200,
+    }
+}
+
+/// `CUflushGPUDirectRDMAWritesScope` — passed in to `cuFlushGPUDirectRDMAWrites`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CUflushGPUDirectRDMAWritesScope {
+    ToOwner = 100,
+    ToAllDevices = 200,
+}
+
+/// `CUflushGPUDirectRDMAWritesTarget` — passed in to `cuFlushGPUDirectRDMAWrites`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CUflushGPUDirectRDMAWritesTarget {
+    CurrentCtx = 0,
+}
+
+// ── managed memory (UVM) ────────────────────────────────────────────────────
+
+/// `CUmem_advise` — passed in to `cuMemAdvise_v2`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum CUmem_advise {
+    SetReadMostly = 1,
+    UnsetReadMostly = 2,
+    SetPreferredLocation = 3,
+    UnsetPreferredLocation = 4,
+    SetAccessedBy = 5,
+    UnsetAccessedBy = 6,
+}
+
+/// `CUmem_range_attribute` — passed in to `cuMemRangeGetAttribute`, which
+/// writes raw `int`s (or an `int` array for `AccessedBy`).
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum CUmem_range_attribute {
+    ReadMostly = 1,
+    PreferredLocation = 2,
+    AccessedBy = 3,
+    LastPrefetchLocation = 4,
+    PreferredLocationType = 5,
+    PreferredLocationId = 6,
+    LastPrefetchLocationType = 7,
+    LastPrefetchLocationId = 8,
+}
+
+// ── context limits / persisting L2 / stream attributes ─────────────────────
+
+/// `CUlimit` — passed in to `cuCtxSetLimit` / `cuCtxGetLimit`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CUlimit {
+    StackSize = 0x00,
+    PrintfFifoSize = 0x01,
+    MallocHeapSize = 0x02,
+    DevRuntimeSyncDepth = 0x03,
+    DevRuntimePendingLaunchCount = 0x04,
+    MaxL2FetchGranularity = 0x05,
+    PersistingL2CacheSize = 0x06,
+    ShmemSize = 0x07,
+    CigEnabled = 0x08,
+    CigShmemFallbackEnabled = 0x09,
+    PerBlockMemorySize = 0x0A,
+}
+
+ffi_code! {
+    /// `CUaccessProperty` — L2 hit/miss policy inside a
+    /// [`CUaccessPolicyWindow`]. A newtype because `cuStreamGetAttribute`
+    /// writes it back.
+    pub struct CUaccessProperty {
+        Normal = 0,
+        Streaming = 1,
+        Persisting = 2,
+    }
+}
+
+/// `CUaccessPolicyWindow` (`CUaccessPolicyWindow_st`): an L2 access-policy
+/// window over `[base_ptr, base_ptr + num_bytes)`. 32 bytes on 64-bit.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+#[allow(non_snake_case)]
+pub struct CUaccessPolicyWindow {
+    pub base_ptr: *mut c_void,
+    pub num_bytes: usize,
+    pub hitRatio: f32,
+    pub hitProp: CUaccessProperty,
+    pub missProp: CUaccessProperty,
+}
+
+ffi_code! {
+    /// `CUsynchronizationPolicy` — value of the stream synchronization-policy
+    /// attribute.
+    pub struct CUsynchronizationPolicy {
+        Auto = 1,
+        Spin = 2,
+        Yield = 3,
+        BlockingSync = 4,
+    }
+}
+
+/// `CUlaunchMemSyncDomainMap` (`CUlaunchMemSyncDomainMap_st`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CUlaunchMemSyncDomainMap {
+    pub default_: u8,
+    pub remote: u8,
+}
+
+/// `CUstreamAttrID` — the `CUlaunchAttributeID` values the header defines
+/// `CU_STREAM_ATTRIBUTE_*` aliases for. Passed in to `cuStreamSetAttribute`
+/// / `cuStreamGetAttribute`.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CUstreamAttrID {
+    AccessPolicyWindow = 1,
+    SynchronizationPolicy = 3,
+    Priority = 8,
+    MemSyncDomainMap = 9,
+    MemSyncDomain = 10,
+}
+
+/// `CUstreamAttrValue` = `CUlaunchAttributeValue` (`CUlaunchAttributeValue_union`).
+///
+/// The header pads the union to 64 bytes (`char pad[64]`); its alignment is
+/// that of its pointer-bearing members (8). Only the members meaningful for
+/// stream attributes are modelled by name; `pad` covers the rest, so the
+/// size and alignment match the header exactly.
+#[repr(C)]
+#[derive(Copy, Clone)]
+#[allow(non_snake_case)]
+pub union CUstreamAttrValue {
+    pub pad: [c_char; 64],
+    pub accessPolicyWindow: CUaccessPolicyWindow,
+    pub cooperative: c_int,
+    pub syncPolicy: CUsynchronizationPolicy,
+    pub priority: c_int,
+    pub memSyncDomainMap: CUlaunchMemSyncDomainMap,
+    /// `CUlaunchMemSyncDomain` (`DEFAULT = 0`, `REMOTE = 1`).
+    pub memSyncDomain: u32,
+    /// Forces the 8-byte alignment the C union gets from its pointer members.
+    pub _align: u64,
+}
+
+impl Default for CUstreamAttrValue {
+    fn default() -> Self {
+        Self { pad: [0; 64] }
+    }
+}
 
 // ── function pointer table ─────────────────────────────────────────────────
 
@@ -859,6 +1233,125 @@ pub struct DriverFns {
             *mut c_void,
         ) -> CUresult,
     >,
+
+    // ── P2P attributes, PCI identity, peer disable (CUDA <= 8, always present) ──
+    /// `cuDeviceGetP2PAttribute(int*, CUdevice_P2PAttribute, CUdevice src, CUdevice dst)`.
+    pub cuDeviceGetP2PAttribute:
+        unsafe extern "C" fn(*mut c_int, CUdevice_P2PAttribute, CUdevice, CUdevice) -> CUresult,
+    /// `cuCtxDisablePeerAccess(CUcontext peer)`.
+    pub cuCtxDisablePeerAccess: unsafe extern "C" fn(CUcontext) -> CUresult,
+    /// `cuDeviceGetPCIBusId(char*, int len, CUdevice)`.
+    pub cuDeviceGetPCIBusId: unsafe extern "C" fn(*mut c_char, c_int, CUdevice) -> CUresult,
+    /// `cuDeviceGetByPCIBusId(CUdevice*, const char*)`.
+    pub cuDeviceGetByPCIBusId: unsafe extern "C" fn(*mut CUdevice, *const c_char) -> CUresult,
+
+    // ── pointer attributes ──
+    /// `cuPointerGetAttribute(void* data, CUpointer_attribute, CUdeviceptr)`.
+    pub cuPointerGetAttribute:
+        unsafe extern "C" fn(*mut c_void, CUpointer_attribute, CUdeviceptr) -> CUresult,
+    /// `cuPointerSetAttribute(const void* value, CUpointer_attribute, CUdeviceptr)`.
+    pub cuPointerSetAttribute:
+        unsafe extern "C" fn(*const c_void, CUpointer_attribute, CUdeviceptr) -> CUresult,
+
+    // ── managed memory ──
+    /// `cuMemAllocManaged(CUdeviceptr*, size_t, unsigned int flags)`.
+    pub cuMemAllocManaged: unsafe extern "C" fn(*mut CUdeviceptr, usize, c_uint) -> CUresult,
+    /// `cuMemRangeGetAttribute(void* data, size_t dataSize, attr, CUdeviceptr, size_t count)`.
+    pub cuMemRangeGetAttribute: unsafe extern "C" fn(
+        *mut c_void,
+        usize,
+        CUmem_range_attribute,
+        CUdeviceptr,
+        usize,
+    ) -> CUresult,
+    /// `cuMemAdvise_v2(CUdeviceptr, size_t, CUmem_advise, CUmemLocation)` —
+    /// `cuMemAdvise` is `#define`d to this. CUDA 12.2+.
+    pub cuMemAdvise_v2:
+        Option<unsafe extern "C" fn(CUdeviceptr, usize, CUmem_advise, CUmemLocation) -> CUresult>,
+    /// `cuMemPrefetchAsync_v2(CUdeviceptr, size_t, CUmemLocation, unsigned int flags, CUstream)`
+    /// — `cuMemPrefetchAsync` is `#define`d to this. CUDA 12.2+.
+    pub cuMemPrefetchAsync_v2: Option<
+        unsafe extern "C" fn(CUdeviceptr, usize, CUmemLocation, c_uint, CUstream) -> CUresult,
+    >,
+
+    // ── context limits / persisting L2 / stream attributes ──
+    /// `cuCtxSetLimit(CUlimit, size_t)`.
+    pub cuCtxSetLimit: unsafe extern "C" fn(CUlimit, usize) -> CUresult,
+    /// `cuCtxGetLimit(size_t*, CUlimit)`.
+    pub cuCtxGetLimit: unsafe extern "C" fn(*mut usize, CUlimit) -> CUresult,
+    /// `cuCtxResetPersistingL2Cache(void)`. CUDA 11.0+.
+    pub cuCtxResetPersistingL2Cache: Option<unsafe extern "C" fn() -> CUresult>,
+    /// `cuStreamGetAttribute(CUstream, CUstreamAttrID, CUstreamAttrValue*)`. CUDA 11.0+.
+    pub cuStreamGetAttribute:
+        Option<unsafe extern "C" fn(CUstream, CUstreamAttrID, *mut CUstreamAttrValue) -> CUresult>,
+    /// `cuStreamSetAttribute(CUstream, CUstreamAttrID, const CUstreamAttrValue*)`. CUDA 11.0+.
+    pub cuStreamSetAttribute: Option<
+        unsafe extern "C" fn(CUstream, CUstreamAttrID, *const CUstreamAttrValue) -> CUresult,
+    >,
+
+    // ── legacy CUDA IPC (Linux only; the Windows driver reports NOT_SUPPORTED) ──
+    /// `cuIpcGetMemHandle(CUipcMemHandle*, CUdeviceptr)`.
+    pub cuIpcGetMemHandle:
+        Option<unsafe extern "C" fn(*mut CUipcMemHandle, CUdeviceptr) -> CUresult>,
+    /// `cuIpcOpenMemHandle_v2(CUdeviceptr*, CUipcMemHandle, unsigned int)` —
+    /// `cuIpcOpenMemHandle` is `#define`d to this.
+    pub cuIpcOpenMemHandle_v2:
+        Option<unsafe extern "C" fn(*mut CUdeviceptr, CUipcMemHandle, c_uint) -> CUresult>,
+    /// `cuIpcCloseMemHandle(CUdeviceptr)`.
+    pub cuIpcCloseMemHandle: Option<unsafe extern "C" fn(CUdeviceptr) -> CUresult>,
+    /// `cuIpcGetEventHandle(CUipcEventHandle*, CUevent)`.
+    pub cuIpcGetEventHandle:
+        Option<unsafe extern "C" fn(*mut CUipcEventHandle, CUevent) -> CUresult>,
+    /// `cuIpcOpenEventHandle(CUevent*, CUipcEventHandle)`.
+    pub cuIpcOpenEventHandle:
+        Option<unsafe extern "C" fn(*mut CUevent, CUipcEventHandle) -> CUresult>,
+
+    // ── VMM shareable handles (CUDA 10.2+) ──
+    /// `cuMemExportToShareableHandle(void* out, CUmemGenericAllocationHandle,
+    /// CUmemAllocationHandleType, unsigned long long flags)`.
+    pub cuMemExportToShareableHandle: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            CUmemGenericAllocationHandle,
+            CUmemAllocationHandleType,
+            u64,
+        ) -> CUresult,
+    >,
+    /// `cuMemImportFromShareableHandle(CUmemGenericAllocationHandle*, void* osHandle,
+    /// CUmemAllocationHandleType)`.
+    pub cuMemImportFromShareableHandle: Option<
+        unsafe extern "C" fn(
+            *mut CUmemGenericAllocationHandle,
+            *mut c_void,
+            CUmemAllocationHandleType,
+        ) -> CUresult,
+    >,
+    /// `cuMemRetainAllocationHandle(CUmemGenericAllocationHandle*, void* addr)`.
+    pub cuMemRetainAllocationHandle:
+        Option<unsafe extern "C" fn(*mut CUmemGenericAllocationHandle, *mut c_void) -> CUresult>,
+    /// `cuMemGetAccess(unsigned long long* flags, const CUmemLocation*, CUdeviceptr)`.
+    pub cuMemGetAccess:
+        Option<unsafe extern "C" fn(*mut u64, *const CUmemLocation, CUdeviceptr) -> CUresult>,
+
+    // ── dma-buf / GPUDirect RDMA ──
+    /// `cuMemGetHandleForAddressRange(void* handle, CUdeviceptr, size_t,
+    /// CUmemRangeHandleType, unsigned long long flags)`. CUDA 11.7+.
+    pub cuMemGetHandleForAddressRange: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            CUdeviceptr,
+            usize,
+            CUmemRangeHandleType,
+            u64,
+        ) -> CUresult,
+    >,
+    /// `cuFlushGPUDirectRDMAWrites(target, scope)`. CUDA 11.3+.
+    pub cuFlushGPUDirectRDMAWrites: Option<
+        unsafe extern "C" fn(
+            CUflushGPUDirectRDMAWritesTarget,
+            CUflushGPUDirectRDMAWritesScope,
+        ) -> CUresult,
+    >,
 }
 
 /// `CUmulticastObjectProp` — parameters for a multicast team. Placed here
@@ -1006,6 +1499,42 @@ fn load_fns(lib: &Library) -> LoaderResult<DriverFns> {
                 "cuGraphConditionalHandleCreate",
             ),
             cuGraphAddNode: crate::loader::sym_opt(lib, "cuGraphAddNode"),
+
+            cuDeviceGetP2PAttribute: g!(cuDeviceGetP2PAttribute),
+            cuCtxDisablePeerAccess: g!(cuCtxDisablePeerAccess),
+            cuDeviceGetPCIBusId: g!(cuDeviceGetPCIBusId),
+            cuDeviceGetByPCIBusId: g!(cuDeviceGetByPCIBusId),
+            cuPointerGetAttribute: g!(cuPointerGetAttribute),
+            cuPointerSetAttribute: g!(cuPointerSetAttribute),
+            cuMemAllocManaged: g!(cuMemAllocManaged),
+            cuMemRangeGetAttribute: g!(cuMemRangeGetAttribute),
+            cuMemAdvise_v2: crate::loader::sym_opt(lib, "cuMemAdvise_v2"),
+            cuMemPrefetchAsync_v2: crate::loader::sym_opt(lib, "cuMemPrefetchAsync_v2"),
+            cuCtxSetLimit: g!(cuCtxSetLimit),
+            cuCtxGetLimit: g!(cuCtxGetLimit),
+            cuCtxResetPersistingL2Cache: crate::loader::sym_opt(lib, "cuCtxResetPersistingL2Cache"),
+            cuStreamGetAttribute: crate::loader::sym_opt(lib, "cuStreamGetAttribute"),
+            cuStreamSetAttribute: crate::loader::sym_opt(lib, "cuStreamSetAttribute"),
+            cuIpcGetMemHandle: crate::loader::sym_opt(lib, "cuIpcGetMemHandle"),
+            cuIpcOpenMemHandle_v2: crate::loader::sym_opt(lib, "cuIpcOpenMemHandle_v2"),
+            cuIpcCloseMemHandle: crate::loader::sym_opt(lib, "cuIpcCloseMemHandle"),
+            cuIpcGetEventHandle: crate::loader::sym_opt(lib, "cuIpcGetEventHandle"),
+            cuIpcOpenEventHandle: crate::loader::sym_opt(lib, "cuIpcOpenEventHandle"),
+            cuMemExportToShareableHandle: crate::loader::sym_opt(
+                lib,
+                "cuMemExportToShareableHandle",
+            ),
+            cuMemImportFromShareableHandle: crate::loader::sym_opt(
+                lib,
+                "cuMemImportFromShareableHandle",
+            ),
+            cuMemRetainAllocationHandle: crate::loader::sym_opt(lib, "cuMemRetainAllocationHandle"),
+            cuMemGetAccess: crate::loader::sym_opt(lib, "cuMemGetAccess"),
+            cuMemGetHandleForAddressRange: crate::loader::sym_opt(
+                lib,
+                "cuMemGetHandleForAddressRange",
+            ),
+            cuFlushGPUDirectRDMAWrites: crate::loader::sym_opt(lib, "cuFlushGPUDirectRDMAWrites"),
         })
     }
 }

@@ -15,6 +15,7 @@
 //! - [`blas`], [`cudnn`], [`fft`], [`cusparse`], [`cusolver`], [`cutensor`],
 //!   [`rng`], [`nccl`] — per-library handle plumbing
 //! - [`advanced`] — VMM, green contexts, multicast teams, conditional graph nodes
+//! - [`interop`], [`managed`] — IPC, shareable handles, dma-buf, pointer attributes; managed memory
 //! - [`graph`], [`launch`], [`peer`], [`pinned`], [`streams`],
 //!   [`events`], [`alloc`] — driver-level primitives
 //! - [`observe`], [`profile`], [`cupti`] — NVTX / profiler hooks
@@ -34,6 +35,8 @@
 //! | record + measure GPU time                  | [`events::Timer`] (or [`drv::TimingEvent`] directly)         |
 //! | capture & replay a stream as a CUDA graph  | [`drv::Stream::begin_capture`] → [`drv::GraphExec`]          |
 //! | call cuBLASLt / cuDNN / cuFFT / NCCL       | the matching `blas`/`cudnn`/`fft`/`nccl` module              |
+//! | share memory across processes / with a NIC | [`interop`] (IPC, VMM shareable handles, dma-buf)            |
+//! | use managed (unified) memory               | [`managed::ManagedBuf`]                                      |
 //! | drop down to raw FFI                       | [`sys`] (re-exports [`iron_cuda_sys`])                       |
 //!
 //! ## Performance posture
@@ -71,8 +74,10 @@ pub mod cutensor;
 pub mod events;
 pub mod fft;
 pub mod graph;
+pub mod interop;
 pub mod kernel;
 pub mod launch;
+pub mod managed;
 pub mod nccl;
 pub mod observe;
 pub mod peer;

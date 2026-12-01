@@ -45,17 +45,104 @@ fn need_sym<T>(op: &'static str, sym: Option<T>) -> Result<T> {
 pub struct PhysicalAlloc {
     handle: sys::CUmemGenericAllocationHandle,
     bytes: usize,
-    _device: Arc<drv::Device>,
+    handle_type: sys::CUmemAllocationHandleType,
+    device: Arc<drv::Device>,
 }
 
 unsafe impl Send for PhysicalAlloc {}
 unsafe impl Sync for PhysicalAlloc {}
+
+/// `CUmemAllocationProp::win32HandleMetaData` for `CU_MEM_HANDLE_TYPE_WIN32`:
+/// the driver requires a Windows `OBJECT_ATTRIBUTES` there (it rejects NULL
+/// with `CUDA_ERROR_INVALID_VALUE`).
+mod win32 {
+    use std::ffi::c_void;
+
+    /// `OBJECT_ATTRIBUTES` (`ntdef.h`), 64-bit layout.
+    #[repr(C)]
+    struct ObjectAttributes {
+        length: u32,
+        root_directory: *mut c_void,
+        object_name: *mut c_void,
+        attributes: u32,
+        security_descriptor: *mut c_void,
+        security_quality_of_service: *mut c_void,
+    }
+
+    // SAFETY: immutable, contains only null pointers.
+    unsafe impl Sync for ObjectAttributes {}
+
+    /// `InitializeObjectAttributes(p, NULL, 0, NULL, NULL)`: no name, no
+    /// flags, and a NULL security descriptor — so the exported NT handle gets
+    /// the default DACL of the creating process's token, as any object the
+    /// process creates would.
+    static DEFAULT: ObjectAttributes = ObjectAttributes {
+        length: std::mem::size_of::<ObjectAttributes>() as u32,
+        root_directory: std::ptr::null_mut(),
+        object_name: std::ptr::null_mut(),
+        attributes: 0,
+        security_descriptor: std::ptr::null_mut(),
+        security_quality_of_service: std::ptr::null_mut(),
+    };
+
+    /// Pointer to the process-wide default `OBJECT_ATTRIBUTES`. The driver
+    /// only reads it.
+    pub(super) fn default_object_attributes() -> *mut c_void {
+        &DEFAULT as *const ObjectAttributes as *mut c_void
+    }
+}
+
+/// Options for [`PhysicalAlloc::with_options`]. `Default` is what
+/// [`PhysicalAlloc::new`]`(.., false)` requests.
+#[derive(Clone, Copy, Debug)]
+pub struct PhysicalAllocOptions {
+    /// Request the `CU_MEM_CREATE_USAGE_ENCRYPT` usage bit (see
+    /// [`PhysicalAlloc::new`]).
+    pub encrypted: bool,
+    /// Shareable OS handle type the allocation must be exportable as
+    /// (`CUmemAllocationProp::requestedHandleTypes`). Export it afterwards
+    /// with [`crate::interop::export_shareable`]. Check the matching
+    /// `HANDLE_TYPE_*_SUPPORTED` device attribute first.
+    pub handle_type: sys::CUmemAllocationHandleType,
+    /// Hint that the memory will be used for GPUDirect RDMA
+    /// (`allocFlags.gpuDirectRDMACapable`); meaningful where
+    /// `GPU_DIRECT_RDMA_WITH_CUDA_VMM_SUPPORTED` is set.
+    pub gpu_direct_rdma_capable: bool,
+}
+
+impl Default for PhysicalAllocOptions {
+    fn default() -> Self {
+        Self {
+            encrypted: false,
+            handle_type: sys::CUmemAllocationHandleType::None,
+            gpu_direct_rdma_capable: false,
+        }
+    }
+}
 
 impl PhysicalAlloc {
     /// Allocate `bytes` of physical backing on `device`. If `encrypted` is
     /// true, the driver allocates from a confidential-computing region — only
     /// succeeds on suitably-attested devices (CC mode, Hopper/Blackwell).
     pub fn new(device: Arc<drv::Device>, bytes: usize, encrypted: bool) -> Result<Self> {
+        Self::with_options(
+            device,
+            bytes,
+            &PhysicalAllocOptions {
+                encrypted,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Allocate `bytes` of physical backing on `device` with explicit
+    /// [`PhysicalAllocOptions`] — e.g. exportable as a POSIX fd / Win32 NT
+    /// handle / fabric handle for cross-process or cross-API sharing.
+    pub fn with_options(
+        device: Arc<drv::Device>,
+        bytes: usize,
+        opts: &PhysicalAllocOptions,
+    ) -> Result<Self> {
         device.bind()?;
         let d = driver()?;
         let create = need_sym("cuMemCreate", d.cuMemCreate)?;
@@ -66,14 +153,19 @@ impl PhysicalAlloc {
 
         let prop = sys::CUmemAllocationProp {
             kind: sys::CUmemAllocationType::Pinned,
-            requested_handle_types: sys::CUmemAllocationHandleType::None,
+            requested_handle_types: opts.handle_type,
             location: sys::CUmemLocation {
                 kind: sys::CUmemLocationType::Device,
                 id: device.ordinal() as i32,
             },
-            win32_handle_metadata: ptr::null_mut(),
+            win32_handle_metadata: if opts.handle_type == sys::CUmemAllocationHandleType::Win32 {
+                win32::default_object_attributes()
+            } else {
+                ptr::null_mut()
+            },
             alloc_flags: sys::CUmemAllocationPropFlags {
-                usage: if encrypted {
+                gpu_direct_rdma_capable: opts.gpu_direct_rdma_capable as u8,
+                usage: if opts.encrypted {
                     sys::CU_MEM_CREATE_USAGE_ENCRYPT as u16
                 } else {
                     0
@@ -99,14 +191,43 @@ impl PhysicalAlloc {
         Ok(Self {
             handle,
             bytes: rounded,
-            _device: device,
+            handle_type: opts.handle_type,
+            device,
         })
+    }
+
+    /// Adopt a handle this process already owns one reference to (from
+    /// `cuMemImportFromShareableHandle` / `cuMemRetainAllocationHandle`).
+    /// Drop releases that reference.
+    pub(crate) fn from_owned_handle(
+        device: Arc<drv::Device>,
+        handle: sys::CUmemGenericAllocationHandle,
+        bytes: usize,
+        handle_type: sys::CUmemAllocationHandleType,
+    ) -> Self {
+        Self {
+            handle,
+            bytes,
+            handle_type,
+            device,
+        }
     }
 
     /// Raw `CUmemGenericAllocationHandle`.
     #[inline]
     pub fn raw(&self) -> sys::CUmemGenericAllocationHandle {
         self.handle
+    }
+    /// Shareable handle type requested at creation (or imported from);
+    /// `None` if the allocation is not exportable.
+    #[inline]
+    pub fn handle_type(&self) -> sys::CUmemAllocationHandleType {
+        self.handle_type
+    }
+    /// Device the allocation lives on.
+    #[inline]
+    pub fn device(&self) -> &Arc<drv::Device> {
+        &self.device
     }
     /// Size of the allocation in bytes, rounded up to the allocation granularity.
     #[inline]
