@@ -141,8 +141,14 @@ fn run_dispatch(adapters: &[drv::EnumeratedAdapter], shader: &[u8]) {
             .unwrap_or_else(|e| panic!("[{}] {}: {e}", a.ordinal, a.name));
 
         let buf = ctx.upload(&bytes).expect("upload");
-        ctx.dispatch(&root, &pso, &[&buf], [(N / 64) as u32, 1, 1])
-            .expect("dispatch");
+        let ticket = ctx
+            .dispatch_async(&root, &pso, &[&buf], [(N / 64) as u32, 1, 1])
+            .expect("dispatch_async");
+        ctx.wait(ticket);
+        assert!(
+            ctx.is_completed(ticket),
+            "fence ticket must be completed after wait"
+        );
 
         let mut out = vec![0u8; bytes.len()];
         ctx.download(&buf, &mut out).expect("download");

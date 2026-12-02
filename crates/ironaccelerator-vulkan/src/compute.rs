@@ -551,6 +551,143 @@ impl ironaccelerator_core::ComputeDevice for Context {
     }
 }
 
+// ── MemPool ────────────────────────────────────────────────────────────────
+
+const POOL_MIN_LOG2: u32 = 10; // 1 KiB
+const POOL_MAX_LOG2: u32 = 28; // 256 MiB
+const POOL_BUCKETS: usize = (POOL_MAX_LOG2 - POOL_MIN_LOG2 + 1) as usize;
+const POOL_DEFAULT_CAP: usize = 32;
+
+#[inline]
+fn pool_bucket(bytes: u64) -> Option<usize> {
+    if bytes == 0 {
+        return None;
+    }
+    let log2 = (u64::BITS - bytes.saturating_sub(1).leading_zeros()).max(POOL_MIN_LOG2);
+    if log2 > POOL_MAX_LOG2 {
+        None
+    } else {
+        Some((log2 - POOL_MIN_LOG2) as usize)
+    }
+}
+
+#[inline]
+fn pool_bucket_bytes(bucket: usize) -> u64 {
+    1u64 << (bucket as u32 + POOL_MIN_LOG2)
+}
+
+/// Size-class recycling pool for Vulkan `DEVICE_LOCAL` storage [`Buffer`]s.
+///
+/// Caches freed buffers in power-of-two size buckets (1 KiB..256 MiB) so hot
+/// dispatch loops skip `vkCreateBuffer` / `vkAllocateMemory` / `vkFreeMemory`.
+pub struct MemPool<'c> {
+    ctx: &'c Context,
+    buckets: [std::sync::Mutex<Vec<Buffer>>; POOL_BUCKETS],
+    max_per_bucket: usize,
+}
+
+impl<'c> MemPool<'c> {
+    /// Create a pool bound to `ctx` with the default cap (32 buffers/bucket).
+    pub fn new(ctx: &'c Context) -> Self {
+        Self::with_max_per_bucket(ctx, POOL_DEFAULT_CAP)
+    }
+
+    /// Create a pool with an explicit cap on cached buffers per bucket.
+    pub fn with_max_per_bucket(ctx: &'c Context, max_per_bucket: usize) -> Self {
+        Self {
+            ctx,
+            buckets: core::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
+            max_per_bucket,
+        }
+    }
+
+    /// Allocate a `DEVICE_LOCAL` storage buffer of at least `size` bytes,
+    /// recycling a cached buffer when available.
+    pub fn alloc(&self, size: u64) -> Result<PooledBuffer<'_, 'c>, vk::Result> {
+        if let Some(idx) = pool_bucket(size) {
+            if let Some(buf) = self.buckets[idx]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop()
+            {
+                return Ok(PooledBuffer {
+                    buf: Some(buf),
+                    pool: self,
+                    bucket: Some(idx),
+                    requested_bytes: size,
+                });
+            }
+            let cap = pool_bucket_bytes(idx);
+            let buf = Buffer::device_local(self.ctx, cap)?;
+            return Ok(PooledBuffer {
+                buf: Some(buf),
+                pool: self,
+                bucket: Some(idx),
+                requested_bytes: size,
+            });
+        }
+        let buf = Buffer::device_local(self.ctx, size)?;
+        Ok(PooledBuffer {
+            buf: Some(buf),
+            pool: self,
+            bucket: None,
+            requested_bytes: size,
+        })
+    }
+
+    /// Free every cached buffer back to Vulkan.
+    pub fn shrink(&self) {
+        for b in &self.buckets {
+            b.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+}
+
+/// A pooled Vulkan [`Buffer`] that returns to its [`MemPool`] on drop.
+pub struct PooledBuffer<'p, 'c> {
+    buf: Option<Buffer>,
+    pool: &'p MemPool<'c>,
+    bucket: Option<usize>,
+    requested_bytes: u64,
+}
+
+impl<'p, 'c> PooledBuffer<'p, 'c> {
+    /// Requested logical byte size (the underlying bucket buffer may be larger).
+    #[inline]
+    pub fn requested_bytes(&self) -> u64 {
+        self.requested_bytes
+    }
+
+    /// Detach the inner [`Buffer`] so it is destroyed directly on drop instead
+    /// of returning to the pool.
+    pub fn into_inner(mut self) -> Buffer {
+        self.buf.take().expect("PooledBuffer already taken")
+    }
+}
+
+impl<'p, 'c> core::ops::Deref for PooledBuffer<'p, 'c> {
+    type Target = Buffer;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.buf.as_ref().expect("PooledBuffer live")
+    }
+}
+
+impl<'p, 'c> Drop for PooledBuffer<'p, 'c> {
+    fn drop(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            if let Some(idx) = self.bucket {
+                let mut g = self.pool.buckets[idx]
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if g.len() < self.pool.max_per_bucket {
+                    g.push(buf);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,5 +748,34 @@ mod tests {
         let dev = Buffer::device_local(&c, 64).expect("device-local alloc");
         assert!(dev.write_bytes(&[0u8; 64]).is_err());
         assert!(dev.read_bytes(&mut [0u8; 64]).is_err());
+    }
+
+    #[test]
+    fn mempool_recycles_device_local_buffers() {
+        let Some(c) = ctx() else { return };
+        let pool = MemPool::new(&c);
+        let first = {
+            let b = pool.alloc(2048).expect("first alloc");
+            assert_eq!(b.requested_bytes(), 2048);
+            assert_eq!(b.size, 2048);
+            b.buffer
+        };
+        let second = {
+            let b = pool.alloc(1500).expect("recycled alloc");
+            assert_eq!(b.requested_bytes(), 1500);
+            b.buffer
+        };
+        assert_eq!(first, second, "pool must recycle the same VkBuffer handle");
+        pool.shrink();
+    }
+
+    #[test]
+    fn mempool_bucket_math() {
+        assert_eq!(pool_bucket(0), None);
+        assert_eq!(pool_bucket(1), Some(0));
+        assert_eq!(pool_bucket(1024), Some(0));
+        assert_eq!(pool_bucket(1025), Some(1));
+        assert_eq!(pool_bucket(1 << 28), Some(POOL_BUCKETS - 1));
+        assert_eq!(pool_bucket((1 << 28) + 1), None);
     }
 }

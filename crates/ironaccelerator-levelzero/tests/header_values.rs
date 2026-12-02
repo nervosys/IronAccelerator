@@ -17,6 +17,7 @@ fn ze_result_success() {
 #[test]
 fn ze_structure_type_values() {
     assert_eq!(ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES, 0x3);
+    assert_eq!(ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES, 0x6);
     assert_eq!(ZE_STRUCTURE_TYPE_CONTEXT_DESC, 0xd);
     assert_eq!(ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC, 0xe);
     assert_eq!(ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC, 0xf);
@@ -41,6 +42,10 @@ fn misc_enum_values() {
     assert_eq!(ZE_MODULE_FORMAT_NATIVE, 1);
     assert_eq!(ZE_COMMAND_QUEUE_MODE_DEFAULT, 0);
     assert_eq!(ZE_COMMAND_QUEUE_PRIORITY_NORMAL, 0);
+    assert_eq!(ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE, 1);
+    assert_eq!(ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY, 2);
+    assert_eq!(ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COOPERATIVE_KERNELS, 4);
+    assert_eq!(ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_METRICS, 8);
     assert_eq!(ZE_MAX_DEVICE_NAME, 256);
 }
 
@@ -118,6 +123,16 @@ fn ze_desc_layouts() {
     assert_eq!(offset_of!(ZeKernelDesc, flags), 16);
     assert_eq!(offset_of!(ZeKernelDesc, p_kernel_name), 24);
     assert_eq!(size_of::<ZeKernelDesc>(), 32);
+
+    assert_eq!(offset_of!(ZeCommandQueueGroupProperties, stype), 0);
+    assert_eq!(offset_of!(ZeCommandQueueGroupProperties, p_next), 8);
+    assert_eq!(offset_of!(ZeCommandQueueGroupProperties, flags), 16);
+    assert_eq!(
+        offset_of!(ZeCommandQueueGroupProperties, max_memory_fill_pattern_size),
+        24
+    );
+    assert_eq!(offset_of!(ZeCommandQueueGroupProperties, num_queues), 32);
+    assert_eq!(size_of::<ZeCommandQueueGroupProperties>(), 40);
 }
 
 /// Public fn-pointer types against the `ze_api.h` prototypes, spelled with
@@ -185,4 +200,7 @@ fn ze_signatures() {
         ZeCommandQueueExecuteCommandListsFn,
     ) -> unsafe extern "C" fn(H, u32, *const H, H) -> R = |f| f;
     let _: fn(ZeCommandQueueSynchronizeFn) -> unsafe extern "C" fn(H, u64) -> R = |f| f;
+    let _: fn(
+        ZeDeviceGetCommandQueueGroupPropertiesFn,
+    ) -> unsafe extern "C" fn(H, *mut u32, *mut ZeCommandQueueGroupProperties) -> R = |f| f;
 }

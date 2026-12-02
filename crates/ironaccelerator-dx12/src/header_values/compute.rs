@@ -56,6 +56,13 @@ fn enum_values_match_d3d12_h() {
     assert_eq!(SHADER_VISIBILITY_ALL, 0);
     // D3D_ROOT_SIGNATURE_VERSION_1 0x1 (== _1_0; _1_1 is 0x2).
     assert_eq!(ROOT_SIGNATURE_VERSION_1, 1);
+    // D3D12_DESCRIPTOR_HEAP_TYPE: CBV_SRV_UAV 0, SAMPLER 1, RTV 2, DSV 3.
+    assert_eq!(DescriptorHeapType::CbvSrvUav as u32, 0);
+    assert_eq!(DescriptorHeapType::Sampler as u32, 1);
+    assert_eq!(DescriptorHeapType::Rtv as u32, 2);
+    assert_eq!(DescriptorHeapType::Dsv as u32, 3);
+    assert_eq!(DESCRIPTOR_HEAP_FLAG_NONE, 0);
+    assert_eq!(DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 1);
 }
 
 #[test]
@@ -94,6 +101,11 @@ fn iids_match_midl_interface() {
         "IID_ID3D12PipelineState",
         &IID_ID3D12_PIPELINE_STATE,
         "765a30f3-f624-4c6f-a828-ace948622445",
+    );
+    assert_guid(
+        "IID_ID3D12DescriptorHeap",
+        &IID_ID3D12_DESCRIPTOR_HEAP,
+        "8efb471d-616c-4f49-90f7-127bb763fa51",
     );
 }
 
@@ -179,9 +191,14 @@ fn vtable_slots_match_d3d12_h() {
     assert_eq!(slot!(IGraphicsCommandListVtbl, copy_buffer_region), 15);
     assert_eq!(slot!(IGraphicsCommandListVtbl, set_pipeline_state), 25);
     assert_eq!(slot!(IGraphicsCommandListVtbl, resource_barrier), 26);
+    assert_eq!(slot!(IGraphicsCommandListVtbl, set_descriptor_heaps), 28);
     assert_eq!(
         slot!(IGraphicsCommandListVtbl, set_compute_root_signature),
         29
+    );
+    assert_eq!(
+        slot!(IGraphicsCommandListVtbl, set_compute_root_descriptor_table),
+        31
     );
     assert_eq!(
         slot!(
@@ -207,4 +224,22 @@ fn vtable_slots_match_d3d12_h() {
     assert_eq!(slot!(IBlobVtbl, get_buffer_pointer), 3);
     assert_eq!(slot!(IBlobVtbl, get_buffer_size), 4);
     assert_eq!(size_of::<IBlobVtbl>(), 5 * P);
+
+    // d3d12.h ID3D12DescriptorHeapVtbl (11 slots): GetDesc 8,
+    // GetCPUDescriptorHandleForHeapStart 9, GetGPUDescriptorHandleForHeapStart 10.
+    assert_eq!(
+        slot!(
+            IDescriptorHeapVtbl,
+            get_cpu_descriptor_handle_for_heap_start
+        ),
+        9
+    );
+    assert_eq!(
+        slot!(
+            IDescriptorHeapVtbl,
+            get_gpu_descriptor_handle_for_heap_start
+        ),
+        10
+    );
+    assert_eq!(size_of::<IDescriptorHeapVtbl>(), 11 * P);
 }

@@ -8,14 +8,16 @@
 use core::ffi::c_void;
 
 use crate::drv::{
-    self, Loaded, ZeCommandListDesc, ZeCommandListHandle, ZeCommandQueueDesc, ZeCommandQueueHandle,
-    ZeContextDesc, ZeContextHandle, ZeDeviceHandle, ZeDeviceMemAllocDesc, ZeDriverHandle,
-    ZeGroupCount, ZeHostMemAllocDesc, ZeKernelDesc, ZeKernelHandle, ZeModuleDesc, ZeModuleHandle,
-    ZE_COMMAND_QUEUE_MODE_DEFAULT, ZE_COMMAND_QUEUE_PRIORITY_NORMAL, ZE_MODULE_FORMAT_IL_SPIRV,
-    ZE_RESULT_SUCCESS, ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC, ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC,
-    ZE_STRUCTURE_TYPE_CONTEXT_DESC, ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC,
-    ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC, ZE_STRUCTURE_TYPE_KERNEL_DESC,
-    ZE_STRUCTURE_TYPE_MODULE_DESC,
+    self, Loaded, ZeCommandListDesc, ZeCommandListHandle, ZeCommandQueueDesc,
+    ZeCommandQueueGroupProperties, ZeCommandQueueHandle, ZeContextDesc, ZeContextHandle,
+    ZeDeviceHandle, ZeDeviceMemAllocDesc, ZeDriverHandle, ZeGroupCount, ZeHostMemAllocDesc,
+    ZeKernelDesc, ZeKernelHandle, ZeModuleDesc, ZeModuleHandle,
+    ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE, ZE_COMMAND_QUEUE_MODE_DEFAULT,
+    ZE_COMMAND_QUEUE_PRIORITY_NORMAL, ZE_MODULE_FORMAT_IL_SPIRV, ZE_RESULT_SUCCESS,
+    ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC, ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC,
+    ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES, ZE_STRUCTURE_TYPE_CONTEXT_DESC,
+    ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC, ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC,
+    ZE_STRUCTURE_TYPE_KERNEL_DESC, ZE_STRUCTURE_TYPE_MODULE_DESC,
 };
 
 /// Compute context bound to one Level Zero device: driver, device, context, command queue and command list.
@@ -55,11 +57,10 @@ impl Context {
                 return None;
             }
 
-            // Ordinal 0 is the default compute group across every Level
-            // Zero driver shipped to date. A fuller implementation would
-            // query `zeDeviceGetCommandQueueGroupProperties` and pick
-            // the first group whose flags advertise COMPUTE.
-            let queue_ordinal = 0u32;
+            // Query `zeDeviceGetCommandQueueGroupProperties` to pick the first
+            // queue group advertising COMPUTE capability, falling back to 0 if
+            // the driver returns no groups or omits the symbol.
+            let queue_ordinal = select_compute_queue_ordinal(l, device);
 
             let mut queue: ZeCommandQueueHandle = core::ptr::null_mut();
             let q_desc = ZeCommandQueueDesc {
@@ -483,4 +484,188 @@ unsafe fn locate_device(l: &Loaded, target: u32) -> Option<(ZeDriverHandle, ZeDe
         }
     }
     None
+}
+
+unsafe fn select_compute_queue_ordinal(l: &Loaded, device: ZeDeviceHandle) -> u32 {
+    let Some(get_groups) = l.ze_device_get_command_queue_group_properties else {
+        return 0;
+    };
+    let mut count: u32 = 0;
+    if get_groups(device, &mut count, core::ptr::null_mut()) != ZE_RESULT_SUCCESS || count == 0 {
+        return 0;
+    }
+    let mut groups: Vec<ZeCommandQueueGroupProperties> = (0..count)
+        .map(|_| ZeCommandQueueGroupProperties {
+            stype: ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES,
+            p_next: core::ptr::null_mut(),
+            flags: 0,
+            max_memory_fill_pattern_size: 0,
+            num_queues: 0,
+        })
+        .collect();
+    if get_groups(device, &mut count, groups.as_mut_ptr()) != ZE_RESULT_SUCCESS {
+        return 0;
+    }
+    groups
+        .iter()
+        .take(count as usize)
+        .position(|g| (g.flags & ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE) != 0)
+        .map(|idx| idx as u32)
+        .unwrap_or(0)
+}
+
+// ── MemPool ────────────────────────────────────────────────────────────────
+
+const POOL_MIN_LOG2: u32 = 10; // 1 KiB
+const POOL_MAX_LOG2: u32 = 28; // 256 MiB
+const POOL_BUCKETS: usize = (POOL_MAX_LOG2 - POOL_MIN_LOG2 + 1) as usize;
+const POOL_DEFAULT_CAP: usize = 32;
+
+#[inline]
+fn pool_bucket(bytes: usize) -> Option<usize> {
+    if bytes == 0 {
+        return None;
+    }
+    let log2 = (usize::BITS - bytes.saturating_sub(1).leading_zeros()).max(POOL_MIN_LOG2);
+    if log2 > POOL_MAX_LOG2 {
+        None
+    } else {
+        Some((log2 - POOL_MIN_LOG2) as usize)
+    }
+}
+
+#[inline]
+fn pool_bucket_bytes(bucket: usize) -> usize {
+    1usize << (bucket as u32 + POOL_MIN_LOG2)
+}
+
+/// Size-class recycling pool for Level Zero device USM [`DeviceBuffer`]s.
+///
+/// Caches freed device USM allocations in power-of-two size buckets
+/// (1 KiB..256 MiB) so hot dispatch loops avoid `zeMemAllocDevice`/`zeMemFree`.
+pub struct MemPool<'c> {
+    ctx: &'c Context,
+    buckets: [std::sync::Mutex<Vec<DeviceBuffer>>; POOL_BUCKETS],
+    max_per_bucket: usize,
+    alignment: usize,
+}
+
+impl<'c> MemPool<'c> {
+    /// Create a pool backed by `ctx` with default cap (32) and 64-byte alignment.
+    pub fn new(ctx: &'c Context) -> Self {
+        Self::with_options(ctx, POOL_DEFAULT_CAP, 64)
+    }
+
+    /// Create a pool with explicit per-bucket cap and byte alignment.
+    pub fn with_options(ctx: &'c Context, max_per_bucket: usize, alignment: usize) -> Self {
+        Self {
+            ctx,
+            buckets: core::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
+            max_per_bucket,
+            alignment,
+        }
+    }
+
+    /// Allocate a device USM buffer of at least `size` bytes, recycling a cached
+    /// allocation when available.
+    pub fn alloc(&self, size: usize) -> Option<PooledBuffer<'_, 'c>> {
+        if let Some(idx) = pool_bucket(size) {
+            if let Some(buf) = self.buckets[idx]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop()
+            {
+                return Some(PooledBuffer {
+                    buf: Some(buf),
+                    pool: self,
+                    bucket: Some(idx),
+                    requested_bytes: size,
+                });
+            }
+            let cap = pool_bucket_bytes(idx);
+            let buf = self.ctx.alloc_device(cap, self.alignment)?;
+            return Some(PooledBuffer {
+                buf: Some(buf),
+                pool: self,
+                bucket: Some(idx),
+                requested_bytes: size,
+            });
+        }
+        let buf = self.ctx.alloc_device(size, self.alignment)?;
+        Some(PooledBuffer {
+            buf: Some(buf),
+            pool: self,
+            bucket: None,
+            requested_bytes: size,
+        })
+    }
+
+    /// Free every cached buffer back to Level Zero via `zeMemFree`.
+    pub fn shrink(&self) {
+        for b in &self.buckets {
+            b.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+}
+
+/// A pooled Level Zero [`DeviceBuffer`] that returns to its [`MemPool`] on drop.
+pub struct PooledBuffer<'p, 'c> {
+    buf: Option<DeviceBuffer>,
+    pool: &'p MemPool<'c>,
+    bucket: Option<usize>,
+    requested_bytes: usize,
+}
+
+impl<'p, 'c> PooledBuffer<'p, 'c> {
+    /// Requested logical byte size (the underlying bucket allocation may be larger).
+    #[inline]
+    pub fn requested_bytes(&self) -> usize {
+        self.requested_bytes
+    }
+
+    /// Detach the inner [`DeviceBuffer`] so drop calls `zeMemFree` directly.
+    pub fn into_inner(mut self) -> DeviceBuffer {
+        self.buf.take().expect("PooledBuffer already taken")
+    }
+}
+
+impl<'p, 'c> core::ops::Deref for PooledBuffer<'p, 'c> {
+    type Target = DeviceBuffer;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.buf.as_ref().expect("PooledBuffer live")
+    }
+}
+
+impl<'p, 'c> Drop for PooledBuffer<'p, 'c> {
+    fn drop(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            if let Some(idx) = self.bucket {
+                let mut g = self.pool.buckets[idx]
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if g.len() < self.pool.max_per_bucket {
+                    g.push(buf);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mempool_bucket_math() {
+        assert_eq!(pool_bucket(0), None);
+        assert_eq!(pool_bucket(1), Some(0));
+        assert_eq!(pool_bucket(1024), Some(0));
+        assert_eq!(pool_bucket(1025), Some(1));
+        assert_eq!(pool_bucket(1 << 28), Some(POOL_BUCKETS - 1));
+        assert_eq!(pool_bucket((1 << 28) + 1), None);
+        for idx in 0..POOL_BUCKETS {
+            assert_eq!(pool_bucket(pool_bucket_bytes(idx)), Some(idx));
+        }
+    }
 }

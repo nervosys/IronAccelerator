@@ -118,6 +118,13 @@ fn struct_layouts_match_headers_x64() {
     assert_eq!(offset_of!(DxgiAdapterDesc1, flags), 304);
     assert_eq!(size_of::<DxgiAdapterDesc1>(), 312);
 
+    // d3d12.h D3D12_DESCRIPTOR_HEAP_DESC { Type; UINT NumDescriptors; Flags; UINT NodeMask; }
+    assert_eq!(offset_of!(DescriptorHeapDesc, type_), 0);
+    assert_eq!(offset_of!(DescriptorHeapDesc, num_descriptors), 4);
+    assert_eq!(offset_of!(DescriptorHeapDesc, flags), 8);
+    assert_eq!(offset_of!(DescriptorHeapDesc, node_mask), 12);
+    assert_eq!(size_of::<DescriptorHeapDesc>(), 16);
+
     // d3d12.h D3D12_HEAP_PROPERTIES: three enums + two UINTs.
     assert_eq!(offset_of!(HeapProperties, type_), 0);
     assert_eq!(offset_of!(HeapProperties, cpu_page_property), 4);
@@ -229,6 +236,11 @@ fn vtable_slots_match_headers() {
     assert_eq!(slot!(ID3d12DeviceVtbl, create_compute_pipeline_state), 11);
     assert_eq!(slot!(ID3d12DeviceVtbl, create_command_list), 12);
     assert_eq!(slot!(ID3d12DeviceVtbl, check_feature_support), 13);
+    assert_eq!(slot!(ID3d12DeviceVtbl, create_descriptor_heap), 14);
+    assert_eq!(
+        slot!(ID3d12DeviceVtbl, get_descriptor_handle_increment_size),
+        15
+    );
     assert_eq!(slot!(ID3d12DeviceVtbl, create_root_signature), 16);
     assert_eq!(slot!(ID3d12DeviceVtbl, create_committed_resource), 27);
     assert_eq!(slot!(ID3d12DeviceVtbl, create_fence), 36);

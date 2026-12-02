@@ -149,6 +149,16 @@ unsafe impl Send for Buffer {}
 unsafe impl Sync for Buffer {}
 
 impl Buffer {
+    /// Wraps an already-allocated `MTLBuffer` (for example one sub-allocated
+    /// from an `MTLHeap` by [`crate::pool::MemPool`]).
+    pub(crate) fn from_raw_parts(device: Arc<Device>, inner: MtlBuffer, bytes: usize) -> Arc<Self> {
+        Arc::new(Self {
+            _device: device,
+            inner,
+            bytes,
+        })
+    }
+
     /// The underlying `MTLBuffer` handle.
     #[inline]
     pub fn raw(&self) -> &MtlBuffer {

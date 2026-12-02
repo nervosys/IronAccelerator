@@ -21,7 +21,9 @@
 
 use core::ffi::c_void;
 
-use crate::drv::{com_release, Device, Guid, HeapProperties, Hresult, ResourceDesc, S_OK};
+use crate::drv::{
+    com_release, DescriptorHeapDesc, Device, Guid, HeapProperties, Hresult, ResourceDesc, S_OK,
+};
 
 // ── IIDs ───────────────────────────────────────────────────────────────────
 
@@ -67,6 +69,12 @@ const IID_ID3D12_PIPELINE_STATE: Guid = Guid {
     data3: 0x4c6f,
     data4: [0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45],
 };
+const IID_ID3D12_DESCRIPTOR_HEAP: Guid = Guid {
+    data1: 0x8efb_471d,
+    data2: 0x616c,
+    data3: 0x4f49,
+    data4: [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51],
+};
 
 // ── Enums ──────────────────────────────────────────────────────────────────
 
@@ -98,6 +106,59 @@ const RESOURCE_BARRIER_ALL_SUBRESOURCES: u32 = 0xffff_ffff;
 const ROOT_PARAMETER_TYPE_UAV: u32 = 4;
 const SHADER_VISIBILITY_ALL: u32 = 0;
 const ROOT_SIGNATURE_VERSION_1: u32 = 1;
+
+const DESCRIPTOR_HEAP_FLAG_NONE: u32 = 0;
+const DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE: u32 = 1;
+
+/// `D3D12_DESCRIPTOR_HEAP_TYPE` (`d3d12.h`).
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DescriptorHeapType {
+    /// Constant buffer, shader resource, and unordered access views.
+    CbvSrvUav = 0,
+    /// Sampler descriptors.
+    Sampler = 1,
+    /// Render target views (CPU-only; cannot be shader-visible).
+    Rtv = 2,
+    /// Depth stencil views (CPU-only; cannot be shader-visible).
+    Dsv = 3,
+}
+
+/// `D3D12_CPU_DESCRIPTOR_HANDLE`: CPU-side descriptor slot address.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CpuDescriptorHandle {
+    /// Opaque CPU descriptor pointer (`SIZE_T ptr`).
+    pub ptr: usize,
+}
+
+impl CpuDescriptorHandle {
+    /// Returns a handle offset by `index` slots of `increment_size` bytes.
+    #[inline]
+    pub const fn offset(self, index: u32, increment_size: u32) -> Self {
+        Self {
+            ptr: self.ptr + (index as usize) * (increment_size as usize),
+        }
+    }
+}
+
+/// `D3D12_GPU_DESCRIPTOR_HANDLE`: GPU-side descriptor slot address.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuDescriptorHandle {
+    /// Opaque GPU descriptor address (`UINT64 ptr`).
+    pub ptr: u64,
+}
+
+impl GpuDescriptorHandle {
+    /// Returns a handle offset by `index` slots of `increment_size` bytes.
+    #[inline]
+    pub const fn offset(self, index: u32, increment_size: u32) -> Self {
+        Self {
+            ptr: self.ptr + (index as u64) * (increment_size as u64),
+        }
+    }
+}
 
 // ── Interface vtables ──────────────────────────────────────────────────────
 
@@ -157,10 +218,11 @@ struct IGraphicsCommandListVtbl {
     set_pipeline_state: unsafe extern "system" fn(*mut c_void, *mut c_void),
     resource_barrier: unsafe extern "system" fn(*mut c_void, u32, *const ResourceBarrier),
     _execute_bundle: *const c_void,
-    _set_descriptor_heaps: *const c_void,
+    set_descriptor_heaps: unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void),
     set_compute_root_signature: unsafe extern "system" fn(*mut c_void, *mut c_void),
     _set_graphics_root_signature: *const c_void,
-    _set_compute_root_descriptor_table: *const c_void,
+    set_compute_root_descriptor_table:
+        unsafe extern "system" fn(*mut c_void, u32, GpuDescriptorHandle),
     _set_graphics_root_descriptor_table: *const c_void,
     _set_compute_root_32bit_constant: *const c_void,
     _set_graphics_root_32bit_constant: *const c_void,
@@ -201,6 +263,33 @@ struct IBlobVtbl {
     _iunknown: [*const c_void; 3],
     get_buffer_pointer: unsafe extern "system" fn(*mut c_void) -> *mut c_void,
     get_buffer_size: unsafe extern "system" fn(*mut c_void) -> usize,
+}
+
+/// `IUnknown`(3) → `ID3D12Object`(4) → `ID3D12DeviceChild`(1) → `ID3D12Pageable`(0)
+/// → `ID3D12DescriptorHeap`: `GetDesc` 8, `GetCPUDescriptorHandleForHeapStart` 9,
+/// `GetGPUDescriptorHandleForHeapStart` 10.
+///
+/// On Windows, MSVC's C++ COM ABI passes a hidden `RetVal` out-pointer as the
+/// second parameter (after `this`) for any struct-returning virtual method —
+/// even an 8-byte struct like `D3D12_CPU_DESCRIPTOR_HANDLE` — and returns that
+/// pointer in `RAX`. The C-interface vtable in `d3d12.h` explicitly spells out
+/// this hidden `RetVal` parameter under `#if defined(_WIN32)`.
+#[repr(C)]
+struct IDescriptorHeapVtbl {
+    _iunknown: [*const c_void; 3],
+    _object: [*const c_void; 4],
+    _get_device: *const c_void,
+    _get_desc: *const c_void,
+    get_cpu_descriptor_handle_for_heap_start: unsafe extern "system" fn(
+        *mut c_void,
+        *mut CpuDescriptorHandle,
+    )
+        -> *mut CpuDescriptorHandle,
+    get_gpu_descriptor_handle_for_heap_start: unsafe extern "system" fn(
+        *mut c_void,
+        *mut GpuDescriptorHandle,
+    )
+        -> *mut GpuDescriptorHandle,
 }
 
 // ── Plain structs ──────────────────────────────────────────────────────────
@@ -341,6 +430,110 @@ com_owned!(
 );
 com_owned!(Fence, "An `ID3D12Fence` used for host/device sync.");
 
+/// An owned `ID3D12DescriptorHeap` with cached type, capacity, visibility, and
+/// per-descriptor stride.
+pub struct DescriptorHeap {
+    raw: *mut c_void,
+    heap_type: DescriptorHeapType,
+    num_descriptors: u32,
+    shader_visible: bool,
+    increment_size: u32,
+}
+
+unsafe impl Send for DescriptorHeap {}
+unsafe impl Sync for DescriptorHeap {}
+
+impl Drop for DescriptorHeap {
+    fn drop(&mut self) {
+        unsafe { com_release(self.raw) }
+    }
+}
+
+impl DescriptorHeap {
+    /// Borrowed raw `ID3D12DescriptorHeap*` pointer — do not release.
+    #[inline]
+    pub fn as_raw(&self) -> *mut c_void {
+        self.raw
+    }
+
+    /// Type of descriptors stored in this heap.
+    #[inline]
+    pub fn heap_type(&self) -> DescriptorHeapType {
+        self.heap_type
+    }
+
+    /// Number of descriptor slots allocated in this heap.
+    #[inline]
+    pub fn num_descriptors(&self) -> u32 {
+        self.num_descriptors
+    }
+
+    /// Whether the heap was created with `D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE`.
+    #[inline]
+    pub fn is_shader_visible(&self) -> bool {
+        self.shader_visible
+    }
+
+    /// Byte stride between adjacent descriptors in this heap.
+    #[inline]
+    pub fn increment_size(&self) -> u32 {
+        self.increment_size
+    }
+
+    /// CPU descriptor handle for slot `0` via `GetCPUDescriptorHandleForHeapStart`.
+    pub fn cpu_start(&self) -> CpuDescriptorHandle {
+        let mut out = CpuDescriptorHandle::default();
+        unsafe {
+            let v = *(self.raw as *mut *mut IDescriptorHeapVtbl);
+            ((*v).get_cpu_descriptor_handle_for_heap_start)(self.raw, &mut out);
+        }
+        out
+    }
+
+    /// CPU descriptor handle for slot `index`, or `None` if `index >= num_descriptors`.
+    pub fn cpu_handle(&self, index: u32) -> Option<CpuDescriptorHandle> {
+        if index >= self.num_descriptors {
+            return None;
+        }
+        Some(self.cpu_start().offset(index, self.increment_size))
+    }
+
+    /// GPU descriptor handle for slot `0` via `GetGPUDescriptorHandleForHeapStart`,
+    /// or `None` if the heap is not shader-visible.
+    pub fn gpu_start(&self) -> Option<GpuDescriptorHandle> {
+        if !self.shader_visible {
+            return None;
+        }
+        let mut out = GpuDescriptorHandle::default();
+        unsafe {
+            let v = *(self.raw as *mut *mut IDescriptorHeapVtbl);
+            ((*v).get_gpu_descriptor_handle_for_heap_start)(self.raw, &mut out);
+        }
+        Some(out)
+    }
+
+    /// GPU descriptor handle for slot `index`, or `None` if not shader-visible or out of bounds.
+    pub fn gpu_handle(&self, index: u32) -> Option<GpuDescriptorHandle> {
+        if index >= self.num_descriptors {
+            return None;
+        }
+        Some(self.gpu_start()?.offset(index, self.increment_size))
+    }
+}
+
+/// Ticket returned by asynchronous submissions such as [`Context::dispatch_async`].
+/// Pass to [`Context::is_completed`] or [`Context::wait`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FenceTicket(u64);
+
+impl FenceTicket {
+    /// Raw monotonic fence value signalled for this submission.
+    #[inline]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 /// A committed buffer resource in one of the three standard heaps.
 pub struct Buffer {
     raw: *mut c_void,
@@ -438,6 +631,7 @@ pub struct Context {
     list: *mut c_void,
     fence: Fence,
     next_fence_value: core::cell::Cell<u64>,
+    in_flight_fence: core::cell::Cell<u64>,
 }
 
 // SAFETY: every owned handle is free-threaded; `Cell<u64>` is not `Sync`, so
@@ -446,6 +640,7 @@ unsafe impl Send for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
+        self.wait_idle();
         unsafe { com_release(self.list) }
     }
 }
@@ -526,6 +721,7 @@ impl Context {
                 list,
                 fence: Fence { raw: fence },
                 next_fence_value: core::cell::Cell::new(1),
+                in_flight_fence: core::cell::Cell::new(0),
             })
         }
     }
@@ -600,6 +796,59 @@ impl Context {
     /// CPU-readable staging buffer.
     pub fn readback_buffer(&self, len_bytes: u64) -> Result<Buffer> {
         self.create_buffer(len_bytes, HEAP_TYPE_READBACK)
+    }
+
+    /// Query the per-descriptor byte stride for `heap_type` via
+    /// `ID3D12Device::GetDescriptorHandleIncrementSize`.
+    pub fn descriptor_increment_size(&self, heap_type: DescriptorHeapType) -> u32 {
+        unsafe {
+            let v = self.device.vtbl();
+            ((*v).get_descriptor_handle_increment_size)(self.device.as_raw(), heap_type as u32)
+        }
+    }
+
+    /// Create a descriptor heap of `num_descriptors` entries.
+    ///
+    /// `shader_visible` may only be `true` for [`DescriptorHeapType::CbvSrvUav`]
+    /// and [`DescriptorHeapType::Sampler`] (D3D12 rejects shader-visible RTV/DSV
+    /// heaps with `E_INVALIDARG`).
+    pub fn descriptor_heap(
+        &self,
+        heap_type: DescriptorHeapType,
+        num_descriptors: u32,
+        shader_visible: bool,
+    ) -> Result<DescriptorHeap> {
+        let desc = DescriptorHeapDesc {
+            type_: heap_type as u32,
+            num_descriptors,
+            flags: if shader_visible {
+                DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
+            } else {
+                DESCRIPTOR_HEAP_FLAG_NONE
+            },
+            node_mask: 0,
+        };
+        let increment_size = self.descriptor_increment_size(heap_type);
+        unsafe {
+            let v = self.device.vtbl();
+            let mut raw: *mut c_void = core::ptr::null_mut();
+            check(
+                "ID3D12Device::CreateDescriptorHeap",
+                ((*v).create_descriptor_heap)(
+                    self.device.as_raw(),
+                    &desc,
+                    &IID_ID3D12_DESCRIPTOR_HEAP,
+                    &mut raw,
+                ),
+            )?;
+            Ok(DescriptorHeap {
+                raw,
+                heap_type,
+                num_descriptors,
+                shader_visible,
+                increment_size,
+            })
+        }
     }
 
     /// A root signature with `n` root UAV descriptors bound to `u0..un`.
@@ -730,7 +979,10 @@ impl Context {
     }
 
     /// Reset the allocator and open the command list for recording.
+    /// Waits for any prior in-flight asynchronous submission first so the
+    /// command allocator is never reset while the GPU is still reading it.
     fn begin(&self, pso: Option<&PipelineState>) -> Result<()> {
+        self.wait_idle();
         unsafe {
             let av = *(self.allocator.as_raw() as *mut *mut ICommandAllocatorVtbl);
             check(
@@ -749,8 +1001,10 @@ impl Context {
         }
     }
 
-    /// Close, submit, and block until the GPU has finished.
-    fn end_and_wait(&self) -> Result<()> {
+    /// Close, submit to the compute queue, and signal the fence without
+    /// blocking the CPU. Call [`Self::wait`] or [`Self::is_completed`] on the
+    /// returned [`FenceTicket`].
+    fn end_and_submit(&self) -> Result<FenceTicket> {
         unsafe {
             let lv = *(self.list as *mut *mut IGraphicsCommandListVtbl);
             check("ID3D12GraphicsCommandList::Close", ((*lv).close)(self.list))?;
@@ -765,16 +1019,53 @@ impl Context {
                 "ID3D12CommandQueue::Signal",
                 ((*qv).signal)(self.queue.as_raw(), self.fence.as_raw(), target),
             )?;
+            self.in_flight_fence.set(target);
+            Ok(FenceTicket(target))
+        }
+    }
 
-            // Spin on the fence rather than taking a Win32 event: it keeps the
-            // crate free of a kernel32 dependency, and every submission here is
-            // short enough that parking would cost more than it saves.
+    /// Returns `true` if the GPU has reached `ticket` without blocking.
+    #[inline]
+    pub fn is_completed(&self, ticket: FenceTicket) -> bool {
+        unsafe {
             let fv = *(self.fence.as_raw() as *mut *mut IFenceVtbl);
-            while ((*fv).get_completed_value)(self.fence.as_raw()) < target {
+            ((*fv).get_completed_value)(self.fence.as_raw()) >= ticket.0
+        }
+    }
+
+    /// Block until the GPU has reached `ticket`.
+    pub fn wait(&self, ticket: FenceTicket) {
+        if ticket.0 == 0 {
+            return;
+        }
+        // Spin on the fence rather than taking a Win32 event: it keeps the
+        // crate free of a kernel32 dependency, and compute submissions here
+        // are short enough that parking costs more than it saves.
+        unsafe {
+            let fv = *(self.fence.as_raw() as *mut *mut IFenceVtbl);
+            while ((*fv).get_completed_value)(self.fence.as_raw()) < ticket.0 {
                 core::hint::spin_loop();
             }
-            Ok(())
         }
+    }
+
+    /// Block until every previously submitted command list on this context has
+    /// completed on the GPU.
+    #[inline]
+    pub fn wait_idle(&self) {
+        let pending = self.in_flight_fence.get();
+        if pending > 0 {
+            self.wait(FenceTicket(pending));
+            self.in_flight_fence.set(0);
+        }
+    }
+
+    /// Close, submit, and block until the GPU has finished.
+    fn end_and_wait(&self) -> Result<()> {
+        let ticket = self.end_and_submit()?;
+        self.wait(ticket);
+        self.in_flight_fence.set(0);
+        Ok(())
     }
 
     unsafe fn barrier(&self, buf: &Buffer, before: u32, after: u32) {
@@ -851,14 +1142,18 @@ impl Context {
         staging.read(out)
     }
 
-    /// Bind `buffers` to root UAV slots `0..n` and dispatch, then wait.
-    pub fn dispatch(
+    /// Bind `buffers` to root UAV slots `0..n` and submit asynchronously,
+    /// returning a [`FenceTicket`] without waiting for the GPU.
+    ///
+    /// The caller must keep `root`, `pso`, and every buffer in `buffers` alive
+    /// until [`Self::wait`] completes on the returned ticket.
+    pub fn dispatch_async(
         &self,
         root: &RootSignature,
         pso: &PipelineState,
         buffers: &[&Buffer],
         groups: [u32; 3],
-    ) -> Result<()> {
+    ) -> Result<FenceTicket> {
         self.begin(Some(pso))?;
         unsafe {
             let lv = *(self.list as *mut *mut IGraphicsCommandListVtbl);
@@ -873,7 +1168,185 @@ impl Context {
             }
             ((*lv).dispatch)(self.list, groups[0], groups[1], groups[2]);
         }
+        self.end_and_submit()
+    }
+
+    /// Bind descriptor heaps and descriptor tables (e.g. for textures and
+    /// samplers) and dispatch synchronously.
+    pub fn dispatch_with_tables(
+        &self,
+        root: &RootSignature,
+        pso: &PipelineState,
+        heaps: &[&DescriptorHeap],
+        tables: &[(u32, GpuDescriptorHandle)],
+        groups: [u32; 3],
+    ) -> Result<()> {
+        self.begin(Some(pso))?;
+        let raw_heaps: Vec<*mut c_void> = heaps.iter().map(|h| h.as_raw()).collect();
+        unsafe {
+            let lv = *(self.list as *mut *mut IGraphicsCommandListVtbl);
+            if !raw_heaps.is_empty() {
+                ((*lv).set_descriptor_heaps)(self.list, raw_heaps.len() as u32, raw_heaps.as_ptr());
+            }
+            ((*lv).set_compute_root_signature)(self.list, root.as_raw());
+            ((*lv).set_pipeline_state)(self.list, pso.as_raw());
+            for &(slot, handle) in tables {
+                ((*lv).set_compute_root_descriptor_table)(self.list, slot, handle);
+            }
+            ((*lv).dispatch)(self.list, groups[0], groups[1], groups[2]);
+        }
         self.end_and_wait()
+    }
+
+    /// Bind `buffers` to root UAV slots `0..n` and dispatch, then wait.
+    pub fn dispatch(
+        &self,
+        root: &RootSignature,
+        pso: &PipelineState,
+        buffers: &[&Buffer],
+        groups: [u32; 3],
+    ) -> Result<()> {
+        let ticket = self.dispatch_async(root, pso, buffers, groups)?;
+        self.wait(ticket);
+        self.in_flight_fence.set(0);
+        Ok(())
+    }
+}
+
+// ── MemPool ────────────────────────────────────────────────────────────────
+
+const POOL_MIN_LOG2: u32 = 10; // 1 KiB
+const POOL_MAX_LOG2: u32 = 28; // 256 MiB
+const POOL_BUCKETS: usize = (POOL_MAX_LOG2 - POOL_MIN_LOG2 + 1) as usize;
+const POOL_DEFAULT_CAP: usize = 32;
+
+#[inline]
+fn pool_bucket(bytes: u64) -> Option<usize> {
+    if bytes == 0 {
+        return None;
+    }
+    let log2 = (u64::BITS - bytes.saturating_sub(1).leading_zeros()).max(POOL_MIN_LOG2);
+    if log2 > POOL_MAX_LOG2 {
+        None
+    } else {
+        Some((log2 - POOL_MIN_LOG2) as usize)
+    }
+}
+
+#[inline]
+fn pool_bucket_bytes(bucket: usize) -> u64 {
+    1u64 << (bucket as u32 + POOL_MIN_LOG2)
+}
+
+/// Size-class recycling pool for D3D12 `DEFAULT`-heap UAV [`Buffer`]s.
+///
+/// Avoids `ID3D12Device::CreateCommittedResource` overhead inside hot dispatch
+/// loops by caching freed buffers in power-of-two size buckets (1 KiB..256 MiB).
+pub struct MemPool<'c> {
+    ctx: &'c Context,
+    buckets: [std::sync::Mutex<Vec<Buffer>>; POOL_BUCKETS],
+    max_per_bucket: usize,
+}
+
+impl<'c> MemPool<'c> {
+    /// Create a pool backed by `ctx` with the default cap (32 buffers/bucket).
+    pub fn new(ctx: &'c Context) -> Self {
+        Self::with_max_per_bucket(ctx, POOL_DEFAULT_CAP)
+    }
+
+    /// Create a pool with an explicit cap on cached buffers per bucket.
+    pub fn with_max_per_bucket(ctx: &'c Context, max_per_bucket: usize) -> Self {
+        Self {
+            ctx,
+            buckets: core::array::from_fn(|_| std::sync::Mutex::new(Vec::new())),
+            max_per_bucket,
+        }
+    }
+
+    /// Allocate a `DEFAULT`-heap UAV buffer of at least `len_bytes`, recycling
+    /// a cached buffer when available.
+    pub fn alloc(&self, len_bytes: u64) -> Result<PooledBuffer<'_, 'c>> {
+        if let Some(idx) = pool_bucket(len_bytes) {
+            if let Some(buf) = self.buckets[idx]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop()
+            {
+                return Ok(PooledBuffer {
+                    buf: Some(buf),
+                    pool: self,
+                    bucket: Some(idx),
+                    requested_bytes: len_bytes,
+                });
+            }
+            let cap = pool_bucket_bytes(idx);
+            let buf = self.ctx.device_buffer(cap)?;
+            return Ok(PooledBuffer {
+                buf: Some(buf),
+                pool: self,
+                bucket: Some(idx),
+                requested_bytes: len_bytes,
+            });
+        }
+        let buf = self.ctx.device_buffer(len_bytes)?;
+        Ok(PooledBuffer {
+            buf: Some(buf),
+            pool: self,
+            bucket: None,
+            requested_bytes: len_bytes,
+        })
+    }
+
+    /// Release every cached buffer back to D3D12.
+    pub fn shrink(&self) {
+        for b in &self.buckets {
+            b.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+}
+
+/// A pooled D3D12 [`Buffer`] that returns to its [`MemPool`] on drop.
+pub struct PooledBuffer<'p, 'c> {
+    buf: Option<Buffer>,
+    pool: &'p MemPool<'c>,
+    bucket: Option<usize>,
+    requested_bytes: u64,
+}
+
+impl<'p, 'c> PooledBuffer<'p, 'c> {
+    /// Requested logical byte size (the underlying bucket buffer may be larger).
+    #[inline]
+    pub fn requested_bytes(&self) -> u64 {
+        self.requested_bytes
+    }
+
+    /// Detach the inner [`Buffer`] so it is released directly on drop rather
+    /// than returned to the pool.
+    pub fn into_inner(mut self) -> Buffer {
+        self.buf.take().expect("PooledBuffer already taken")
+    }
+}
+
+impl<'p, 'c> core::ops::Deref for PooledBuffer<'p, 'c> {
+    type Target = Buffer;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.buf.as_ref().expect("PooledBuffer live")
+    }
+}
+
+impl<'p, 'c> Drop for PooledBuffer<'p, 'c> {
+    fn drop(&mut self) {
+        if let Some(buf) = self.buf.take() {
+            if let Some(idx) = self.bucket {
+                let mut g = self.pool.buckets[idx]
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if g.len() < self.pool.max_per_bucket {
+                    g.push(buf);
+                }
+            }
+        }
     }
 }
 
@@ -974,5 +1447,69 @@ mod tests {
         assert!(up.read(&mut [0u8; 64]).is_err());
         let rb = c.readback_buffer(64).unwrap();
         assert!(rb.write(&[0u8; 64]).is_err());
+    }
+
+    #[test]
+    fn descriptor_heaps_create_and_return_valid_handles() {
+        let Some(c) = ctx() else { return };
+        let cbv_inc = c.descriptor_increment_size(DescriptorHeapType::CbvSrvUav);
+        assert!(cbv_inc > 0, "CBV/SRV/UAV descriptor increment must be > 0");
+
+        let heap = c
+            .descriptor_heap(DescriptorHeapType::CbvSrvUav, 16, true)
+            .expect("create shader-visible CBV/SRV/UAV heap");
+        assert_eq!(heap.num_descriptors(), 16);
+        assert!(heap.is_shader_visible());
+        let cpu0 = heap.cpu_start();
+        let cpu3 = heap.cpu_handle(3).unwrap();
+        assert_ne!(cpu0.ptr, 0, "CPU descriptor start must be non-null");
+        assert_eq!(cpu3.ptr, cpu0.ptr + 3 * cbv_inc as usize);
+        assert!(heap.cpu_handle(16).is_none());
+
+        let gpu0 = heap.gpu_start().expect("shader-visible heap has GPU start");
+        let gpu3 = heap.gpu_handle(3).unwrap();
+        assert_ne!(gpu0.ptr, 0, "GPU descriptor start must be non-null");
+        assert_eq!(gpu3.ptr, gpu0.ptr + 3 * cbv_inc as u64);
+
+        let sampler_heap = c
+            .descriptor_heap(DescriptorHeapType::Sampler, 4, true)
+            .expect("create sampler heap");
+        assert_ne!(sampler_heap.cpu_start().ptr, 0);
+        assert_ne!(sampler_heap.gpu_start().unwrap().ptr, 0);
+
+        let cpu_only = c
+            .descriptor_heap(DescriptorHeapType::CbvSrvUav, 4, false)
+            .expect("create CPU-only heap");
+        assert_ne!(cpu_only.cpu_start().ptr, 0);
+        assert!(cpu_only.gpu_start().is_none());
+    }
+
+    #[test]
+    fn mempool_recycles_device_buffers_and_preserves_va() {
+        let Some(c) = ctx() else { return };
+        let pool = MemPool::new(&c);
+        let first_va = {
+            let b = pool.alloc(2048).expect("first alloc");
+            assert_eq!(b.requested_bytes(), 2048);
+            assert_eq!(b.len_bytes(), 2048);
+            b.gpu_address()
+        };
+        let second_va = {
+            let b = pool.alloc(1500).expect("recycled alloc in 2 KiB bucket");
+            assert_eq!(b.requested_bytes(), 1500);
+            b.gpu_address()
+        };
+        assert_eq!(first_va, second_va, "pool must recycle the same resource");
+        pool.shrink();
+    }
+
+    #[test]
+    fn mempool_bucket_math() {
+        assert_eq!(pool_bucket(0), None);
+        assert_eq!(pool_bucket(1), Some(0));
+        assert_eq!(pool_bucket(1024), Some(0));
+        assert_eq!(pool_bucket(1025), Some(1));
+        assert_eq!(pool_bucket(1 << 28), Some(POOL_BUCKETS - 1));
+        assert_eq!(pool_bucket((1 << 28) + 1), None);
     }
 }

@@ -1,23 +1,15 @@
 //! # `ironaccelerator-metal`
 //!
-//! Apple Metal backend. Will dispatch through:
-//!
-//! - **Metal Performance Shaders (MPS)** — `MPSMatrixMultiplication`, etc.
-//! - **MPSGraph** — JIT-compiled compute graphs, the "official" fast path.
-//! - **MLX-style kernels** — fused attention / RMSNorm / sampling kernels
-//!   ported from MLX (Apple's ML framework).
-//! - **CoreML** — opportunistic offload to the Apple Neural Engine for
-//!   subgraphs whose ops are ANE-supported.
-//!
-//! ## Status
-//!
-//! v0.1 scaffold: backend trait wired up. Apple-only FFI bindings (objc2 /
-//! metal-rs) gated behind `cfg(target_vendor = "apple")` will land next.
+//! Apple Metal compute backend: device enumeration, [`ComputeDevice`](ironaccelerator_core::ComputeDevice)
+//! submission (`compute::Context`), and an `MTLHeap`-backed `pool::MemPool`.
+//! Apple-specific Metal bindings are gated behind `cfg(target_vendor = "apple")`
+//! so the workspace builds cleanly on non-Apple hosts.
 
 #![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]
 
 pub mod backend;
+pub mod pool;
 
 #[cfg(target_vendor = "apple")]
 pub mod compute;

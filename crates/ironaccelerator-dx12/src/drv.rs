@@ -188,8 +188,16 @@ pub(crate) struct ID3d12DeviceVtbl {
     // 13
     pub(crate) check_feature_support:
         unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> Hresult,
-    _create_descriptor_heap: *const c_void,
-    _get_descriptor_handle_increment_size: *const c_void,
+    // 14
+    pub(crate) create_descriptor_heap: unsafe extern "system" fn(
+        *mut c_void,
+        *const DescriptorHeapDesc,
+        *const Guid,
+        *mut *mut c_void,
+    ) -> Hresult,
+    // 15
+    pub(crate) get_descriptor_handle_increment_size:
+        unsafe extern "system" fn(*mut c_void, u32) -> u32,
     // 16
     pub(crate) create_root_signature: unsafe extern "system" fn(
         *mut c_void,
@@ -234,6 +242,16 @@ pub(crate) struct ID3d12DeviceVtbl {
 }
 
 // ── Resource description structs (shared with `compute`) ───────────────────
+
+/// `D3D12_DESCRIPTOR_HEAP_DESC`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DescriptorHeapDesc {
+    pub(crate) type_: u32,
+    pub(crate) num_descriptors: u32,
+    pub(crate) flags: u32,
+    pub(crate) node_mask: u32,
+}
 
 /// `D3D12_HEAP_PROPERTIES`.
 #[repr(C)]

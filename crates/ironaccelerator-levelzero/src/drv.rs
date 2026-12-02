@@ -114,6 +114,33 @@ pub type ZeCommandQueueHandle = *mut c_void;
 /// `ze_command_list_handle_t`.
 pub type ZeCommandListHandle = *mut c_void;
 
+/// `ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES` value of `ze_structure_type_t`.
+pub const ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES: u32 = 0x6;
+/// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE` bit in `ze_command_queue_group_properties_t::flags`.
+pub const ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE: u32 = 1 << 0;
+/// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY` bit in `ze_command_queue_group_properties_t::flags`.
+pub const ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY: u32 = 1 << 1;
+/// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COOPERATIVE_KERNELS` bit.
+pub const ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COOPERATIVE_KERNELS: u32 = 1 << 2;
+/// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_METRICS` bit.
+pub const ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_METRICS: u32 = 1 << 3;
+
+/// Mirrors `ze_command_queue_group_properties_t` (`ze_api.h`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ZeCommandQueueGroupProperties {
+    /// `ze_command_queue_group_properties_t::stype`.
+    pub stype: u32,
+    /// `ze_command_queue_group_properties_t::pNext`.
+    pub p_next: *mut c_void,
+    /// `ze_command_queue_group_properties_t::flags` (`ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_*`).
+    pub flags: u32,
+    /// `ze_command_queue_group_properties_t::maxMemoryFillPatternSize`.
+    pub max_memory_fill_pattern_size: usize,
+    /// `ze_command_queue_group_properties_t::numQueues`.
+    pub num_queues: u32,
+}
+
 /// `ZE_STRUCTURE_TYPE_CONTEXT_DESC` value of `ze_structure_type_t`.
 pub const ZE_STRUCTURE_TYPE_CONTEXT_DESC: u32 = 0xd;
 /// `ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC` value of `ze_structure_type_t`.
@@ -293,6 +320,12 @@ type ZeDeviceGetPropertiesFn = unsafe extern "C" fn(
     h_device: ZeDeviceHandle,
     p_properties: *mut ZeDeviceProperties,
 ) -> ZeResult;
+/// Function-pointer type of `zeDeviceGetCommandQueueGroupProperties`.
+pub type ZeDeviceGetCommandQueueGroupPropertiesFn = unsafe extern "C" fn(
+    h_device: ZeDeviceHandle,
+    p_count: *mut u32,
+    p_launch_queue_group_properties: *mut ZeCommandQueueGroupProperties,
+) -> ZeResult;
 
 /// Function-pointer type of `zeMemAllocDevice`.
 pub type ZeMemAllocDeviceFn = unsafe extern "C" fn(
@@ -391,6 +424,9 @@ pub struct Loaded {
     pub ze_device_get: ZeDeviceGetFn,
     /// `zeDeviceGetProperties`.
     pub ze_device_get_properties: ZeDeviceGetPropertiesFn,
+    /// `zeDeviceGetCommandQueueGroupProperties`, when exported by the loader.
+    pub ze_device_get_command_queue_group_properties:
+        Option<ZeDeviceGetCommandQueueGroupPropertiesFn>,
     /// `zeContextCreate`.
     pub ze_context_create: ZeContextCreateFn,
     /// `zeContextDestroy`.
@@ -562,11 +598,19 @@ fn load() -> Option<Loaded> {
             let ze_command_queue_synchronize =
                 sym!(ZeCommandQueueSynchronizeFn, b"zeCommandQueueSynchronize\0");
 
+            let ze_device_get_command_queue_group_properties = lib
+                .get::<ZeDeviceGetCommandQueueGroupPropertiesFn>(
+                    b"zeDeviceGetCommandQueueGroupProperties\0",
+                )
+                .ok()
+                .map(|s| *s);
+
             return Some(Loaded {
                 _lib: lib,
                 ze_driver_get,
                 ze_device_get,
                 ze_device_get_properties,
+                ze_device_get_command_queue_group_properties,
                 ze_context_create,
                 ze_context_destroy,
                 ze_command_queue_create,
