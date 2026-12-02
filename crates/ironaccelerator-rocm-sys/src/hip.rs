@@ -137,6 +137,7 @@ pub struct HipFns {
     pub hipDeviceGetAttribute:
         unsafe extern "C" fn(*mut c_int, HipDeviceAttribute, HipDevice) -> HipResult,
     pub hipDeviceTotalMem: unsafe extern "C" fn(*mut usize, HipDevice) -> HipResult,
+    pub hipMemGetInfo: unsafe extern "C" fn(*mut usize, *mut usize) -> HipResult,
     pub hipDeviceCanAccessPeer: unsafe extern "C" fn(*mut c_int, HipDevice, HipDevice) -> HipResult,
 
     pub hipSetDevice: unsafe extern "C" fn(c_int) -> HipResult,
@@ -231,6 +232,7 @@ fn load_fns(lib: &Library) -> LoaderResult<HipFns> {
             hipDeviceGetName: g!(hipDeviceGetName),
             hipDeviceGetAttribute: g!(hipDeviceGetAttribute),
             hipDeviceTotalMem: g!(hipDeviceTotalMem),
+            hipMemGetInfo: g!(hipMemGetInfo),
             hipDeviceCanAccessPeer: g!(hipDeviceCanAccessPeer),
             hipSetDevice: g!(hipSetDevice),
             hipGetDevice: g!(hipGetDevice),

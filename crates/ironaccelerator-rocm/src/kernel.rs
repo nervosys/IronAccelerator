@@ -1,12 +1,13 @@
-//! HIPRTC runtime kernel compilation + an in-memory module cache — the ROCm
-//! analogue of `ironaccelerator_cuda::kernel`.
+//! HIPRTC runtime kernel compilation + in-memory and on-disk code-object cache
+//! — the ROCm analogue of `ironaccelerator_cuda::kernel`.
 //!
 //! Compiles HIP C++ source to a code object with HIPRTC and loads it via
 //! `hipModuleLoadData`, caching the resulting `Arc<Module>` per (source, arch,
-//! options, entry point). The cache is **race-free by construction**: two
-//! threads that miss the same key concurrently converge on a single shared
-//! module through a double-checked insert — the exact property the CUDA kernel
-//! cache had to be hardened to guarantee, built in here from the start.
+//! options, entry point). A persistent on-disk cache survives process restarts
+//! (set `IRON_ROCM_CO_CACHE=0` to disable, or `IRON_ROCM_CO_CACHE_DIR` to
+//! override the directory). The in-memory cache is **race-free by
+//! construction**: two threads that miss the same key concurrently converge on
+//! a single shared module through a double-checked insert.
 //!
 //! ## Status: compiles clean, not live-tested
 //!
@@ -102,8 +103,8 @@ unsafe fn program_log(f: &rtc::HiprtcFns, prog: rtc::HiprtcProgram) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-/// Compile HIP source to a code object with HIPRTC.
-fn compile(src: &str, opts: &CompileOptions) -> Result<Vec<u8>> {
+/// Compile HIP C++ source to a code object with HIPRTC.
+pub fn compile(src: &str, opts: &CompileOptions) -> Result<Vec<u8>> {
     let f = rtc_fns()?;
 
     let mut opt_strings: Vec<CString> = Vec::new();
@@ -211,7 +212,15 @@ pub fn get_or_compile(
         });
     }
 
-    let code = compile(src, opts)?;
+    // Second-level persistent on-disk code-object cache.
+    let code = match disk_cache_load(&key) {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = compile(src, opts)?;
+            disk_cache_store(&key, &bytes);
+            bytes
+        }
+    };
     let compiled = Module::load(device.clone(), &code)?;
 
     // Double-checked insert: a parallel caller may have compiled the same key
@@ -226,6 +235,69 @@ pub fn get_or_compile(
     };
     let function = module.function(fn_name)?;
     Ok(CompiledKernel { module, function })
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// On-disk code-object cache
+// ────────────────────────────────────────────────────────────────────────────
+//
+// Layout: `<root>/<arch>/<16-hex src_hash>_<16-hex opts_hash>.co`
+// `fn_name` is omitted from the filename so kernels exported from the same
+// translation unit share one cached code object.
+
+fn disk_cache_disabled() -> bool {
+    matches!(
+        std::env::var("IRON_ROCM_CO_CACHE").as_deref(),
+        Ok("0") | Ok("off") | Ok("false")
+    )
+}
+
+fn disk_cache_root() -> Option<std::path::PathBuf> {
+    if disk_cache_disabled() {
+        return None;
+    }
+    if let Ok(p) = std::env::var("IRON_ROCM_CO_CACHE_DIR") {
+        if !p.is_empty() {
+            return Some(std::path::PathBuf::from(p));
+        }
+    }
+    let mut p = std::env::temp_dir();
+    p.push("ironaccelerator");
+    p.push("hip_co");
+    Some(p)
+}
+
+fn disk_cache_path_in(root: &std::path::Path, key: &CacheKey) -> std::path::PathBuf {
+    let mut p = root.join(&key.arch);
+    let _ = std::fs::create_dir_all(&p);
+    p.push(format!("{:016x}_{:016x}.co", key.src_hash, key.opts_hash));
+    p
+}
+
+fn disk_cache_load(key: &CacheKey) -> Option<Vec<u8>> {
+    let root = disk_cache_root()?;
+    let path = disk_cache_path_in(&root, key);
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
+    }
+}
+
+fn disk_cache_store(key: &CacheKey, bytes: &[u8]) {
+    let Some(root) = disk_cache_root() else {
+        return;
+    };
+    disk_cache_store_in(&root, key, bytes);
+}
+
+fn disk_cache_store_in(root: &std::path::Path, key: &CacheKey, bytes: &[u8]) {
+    let path = disk_cache_path_in(root, key);
+    let tmp = path.with_extension(format!("co.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
 }
 
 #[cfg(test)]
@@ -250,5 +322,33 @@ mod tests {
         };
         assert_eq!(opts_hash(&a), opts_hash(&a.clone()));
         assert_ne!(opts_hash(&a), opts_hash(&b));
+    }
+
+    #[test]
+    fn disk_cache_round_trips_and_shares_across_fn_names() {
+        let root = std::env::temp_dir().join(format!(
+            "ironaccelerator_rocm_co_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let key_a = CacheKey {
+            src_hash: fnv1a("extern \"C\" __global__ void a() {}"),
+            arch: "gfx942".into(),
+            opts_hash: opts_hash(&CompileOptions::default()),
+            fn_name: "a".into(),
+        };
+        let key_b = CacheKey {
+            fn_name: "b".into(),
+            ..key_a.clone()
+        };
+        let payload = b"\x7fELFfake-hip-code-object";
+        disk_cache_store_in(&root, &key_a, payload);
+
+        let path_b = disk_cache_path_in(&root, &key_b);
+        let read_back = std::fs::read(&path_b).expect("cached code object should exist");
+        assert_eq!(read_back, payload);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

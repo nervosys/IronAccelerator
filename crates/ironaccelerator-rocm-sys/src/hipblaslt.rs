@@ -102,6 +102,20 @@ pub enum HipblasLtMatrixLayoutAttr {
 }
 
 #[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HipblasLtOrder {
+    Col = 0,
+    Row = 1,
+}
+
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HipblasPointerMode {
+    Host = 0,
+    Device = 1,
+}
+
+#[repr(u32)]
 #[derive(Copy, Clone, Debug)]
 pub enum HipblasLtMatmulPreferenceAttr {
     SearchMode = 0,

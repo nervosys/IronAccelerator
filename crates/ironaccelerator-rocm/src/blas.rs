@@ -5,6 +5,7 @@
 
 use crate::drv::{self, DeviceBuf, Stream};
 use iron_rocm_sys::hip::HipDeviceptr;
+use iron_rocm_sys::hipblas as blas_sys;
 use iron_rocm_sys::hipblaslt as sys;
 use ironaccelerator_core::{BackendKind, Error, Result};
 use parking_lot::Mutex;
@@ -14,13 +15,21 @@ use std::sync::Arc;
 
 pub use sys::{
     HipblasComputeType as ComputeType, HipblasDataType as DType, HipblasLtEpilogue as Epilogue,
-    HipblasOp as Op,
+    HipblasLtOrder as Order, HipblasOp as Op, HipblasPointerMode as PointerMode,
 };
 
 fn fns() -> Result<&'static sys::HipblasLtFns> {
     sys::fns().map_err(|e| {
         Error::Other(Box::leak(
             format!("hipblasLt not available: {e}").into_boxed_str(),
+        ))
+    })
+}
+
+fn blas_fns() -> Result<&'static blas_sys::HipblasFns> {
+    blas_sys::fns().map_err(|e| {
+        Error::Other(Box::leak(
+            format!("hipblas not available: {e}").into_boxed_str(),
         ))
     })
 }
@@ -84,7 +93,9 @@ impl Drop for BlasLt {
 static HANDLES: once_cell::sync::Lazy<Mutex<HashMap<u32, Arc<BlasLt>>>> =
     once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
 
-/// Returns the process-wide hipBLASLt handle for the stream's device, creating it on first use.
+/// Returns the process-wide hipBLASLt handle for the stream's device, creating
+/// it on first use. Uses double-checked insertion so concurrent misses converge
+/// on a single shared `Arc<BlasLt>`.
 pub fn handle_for(stream: &Arc<Stream>) -> Result<Arc<BlasLt>> {
     let device = stream.device();
     let ord = device.ordinal();
@@ -94,9 +105,237 @@ pub fn handle_for(stream: &Arc<Stream>) -> Result<Arc<BlasLt>> {
             return Ok(h.clone());
         }
     }
-    let h = BlasLt::new(device.clone())?;
-    HANDLES.lock().insert(ord, h.clone());
-    Ok(h)
+    let created = BlasLt::new(device.clone())?;
+    let mut g = HANDLES.lock();
+    Ok(g.entry(ord).or_insert(created).clone())
+}
+
+// ─── Classic hipBLAS handle ────────────────────────────────────────────────
+
+/// Owned classic hipBLAS handle (`hipblasCreate`), bound to a device.
+pub struct Blas {
+    handle: blas_sys::HipblasHandle,
+    _device: Arc<drv::Device>,
+}
+
+unsafe impl Send for Blas {}
+unsafe impl Sync for Blas {}
+
+impl Blas {
+    /// Creates a hipBLAS handle on `device` via `hipblasCreate`.
+    pub fn new(device: Arc<drv::Device>) -> Result<Arc<Self>> {
+        device.bind()?;
+        let f = blas_fns()?;
+        let mut h = blas_sys::HipblasHandle::default();
+        unsafe {
+            check("hipblasCreate", (f.hipblasCreate)(&mut h))?;
+        }
+        Ok(Arc::new(Self {
+            handle: h,
+            _device: device,
+        }))
+    }
+
+    /// Rebinds this handle to `stream` via `hipblasSetStream`.
+    pub fn set_stream(&self, stream: &Stream) -> Result<()> {
+        let f = blas_fns()?;
+        unsafe {
+            check(
+                "hipblasSetStream",
+                (f.hipblasSetStream)(self.handle, stream.raw()),
+            )
+        }
+    }
+
+    /// Queries the hipBLAS library version via `hipblasGetVersion`.
+    pub fn version(&self) -> Result<i32> {
+        let f = blas_fns()?;
+        let mut v = 0;
+        unsafe {
+            check(
+                "hipblasGetVersion",
+                (f.hipblasGetVersion)(self.handle, &mut v),
+            )?;
+        }
+        Ok(v)
+    }
+
+    /// Raw `hipblasHandle_t`.
+    #[inline]
+    pub fn raw(&self) -> blas_sys::HipblasHandle {
+        self.handle
+    }
+
+    /// Single-precision GEMM `C = alpha * op(A) * op(B) + beta * C` via `hipblasSgemm`.
+    ///
+    /// # Safety
+    /// Device pointers and leading dimensions must be valid for the given `(m, n, k)` matrix shapes.
+    pub unsafe fn sgemm(
+        &self,
+        trans_a: Op,
+        trans_b: Op,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: f32,
+        a: HipDeviceptr,
+        lda: i32,
+        b: HipDeviceptr,
+        ldb: i32,
+        beta: f32,
+        c: HipDeviceptr,
+        ldc: i32,
+    ) -> Result<()> {
+        let f = blas_fns()?;
+        check(
+            "hipblasSgemm",
+            (f.hipblasSgemm)(
+                self.handle,
+                trans_a,
+                trans_b,
+                m,
+                n,
+                k,
+                &alpha,
+                a as *const f32,
+                lda,
+                b as *const f32,
+                ldb,
+                &beta,
+                c as *mut f32,
+                ldc,
+            ),
+        )
+    }
+
+    /// Double-precision GEMM `C = alpha * op(A) * op(B) + beta * C` via `hipblasDgemm`.
+    ///
+    /// # Safety
+    /// Device pointers and leading dimensions must be valid for the given `(m, n, k)` matrix shapes.
+    pub unsafe fn dgemm(
+        &self,
+        trans_a: Op,
+        trans_b: Op,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: f64,
+        a: HipDeviceptr,
+        lda: i32,
+        b: HipDeviceptr,
+        ldb: i32,
+        beta: f64,
+        c: HipDeviceptr,
+        ldc: i32,
+    ) -> Result<()> {
+        let f = blas_fns()?;
+        check(
+            "hipblasDgemm",
+            (f.hipblasDgemm)(
+                self.handle,
+                trans_a,
+                trans_b,
+                m,
+                n,
+                k,
+                &alpha,
+                a as *const f64,
+                lda,
+                b as *const f64,
+                ldb,
+                &beta,
+                c as *mut f64,
+                ldc,
+            ),
+        )
+    }
+
+    /// Mixed-precision GEMM via `hipblasGemmEx`.
+    ///
+    /// # Safety
+    /// All operand pointers, dtypes, and host scalar slices (`alpha`, `beta`)
+    /// must agree with `compute_type` and the matrix dimensions.
+    pub unsafe fn gemm_ex(
+        &self,
+        trans_a: Op,
+        trans_b: Op,
+        m: i32,
+        n: i32,
+        k: i32,
+        alpha: &[u8],
+        a: HipDeviceptr,
+        a_type: DType,
+        lda: i32,
+        b: HipDeviceptr,
+        b_type: DType,
+        ldb: i32,
+        beta: &[u8],
+        c: HipDeviceptr,
+        c_type: DType,
+        ldc: i32,
+        compute_type: DType,
+        algo: u32,
+    ) -> Result<()> {
+        let f = blas_fns()?;
+        check(
+            "hipblasGemmEx",
+            (f.hipblasGemmEx)(
+                self.handle,
+                trans_a,
+                trans_b,
+                m,
+                n,
+                k,
+                alpha.as_ptr() as *const c_void,
+                a as *const c_void,
+                a_type,
+                lda,
+                b as *const c_void,
+                b_type,
+                ldb,
+                beta.as_ptr() as *const c_void,
+                c as *mut c_void,
+                c_type,
+                ldc,
+                compute_type,
+                algo,
+            ),
+        )
+    }
+}
+
+impl Drop for Blas {
+    fn drop(&mut self) {
+        if let Ok(f) = blas_fns() {
+            unsafe {
+                let _ = (f.hipblasDestroy)(self.handle);
+            }
+        }
+    }
+}
+
+static BLAS_HANDLES: once_cell::sync::Lazy<Mutex<HashMap<u32, Arc<Blas>>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// Returns the process-wide classic hipBLAS handle for `stream`'s device,
+/// binding it to `stream` before returning. Race-free under concurrent misses.
+pub fn blas_handle_for(stream: &Arc<Stream>) -> Result<Arc<Blas>> {
+    let device = stream.device();
+    let ord = device.ordinal();
+    let handle = {
+        let g = BLAS_HANDLES.lock();
+        g.get(&ord).cloned()
+    };
+    let handle = match handle {
+        Some(h) => h,
+        None => {
+            let created = Blas::new(device.clone())?;
+            let mut g = BLAS_HANDLES.lock();
+            g.entry(ord).or_insert(created).clone()
+        }
+    };
+    handle.set_stream(stream)?;
+    Ok(handle)
 }
 
 // ─── Matmul descriptor ──────────────────────────────────────────────────────
@@ -205,6 +444,120 @@ impl MatmulDesc {
         }
     }
 
+    /// Sets the data type of the bias vector via `hipblasLtMatmulDescSetAttribute`.
+    pub fn set_bias_data_type(&mut self, dtype: DType) -> Result<()> {
+        let f = fns()?;
+        let v = dtype as u32;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(BiasDataType)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::BiasDataType,
+                    &v as *const u32 as *const c_void,
+                    std::mem::size_of::<u32>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets the epilogue auxiliary output buffer pointer.
+    pub fn set_epilogue_aux_pointer(&mut self, ptr: HipDeviceptr) -> Result<()> {
+        let f = fns()?;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(EpilogueAuxPointer)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::EpilogueAuxPointer,
+                    &ptr as *const _ as *const c_void,
+                    std::mem::size_of::<u64>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets the epilogue auxiliary scale pointer (for FP8 aux outputs).
+    pub fn set_epilogue_aux_scale_pointer(&mut self, ptr: HipDeviceptr) -> Result<()> {
+        let f = fns()?;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(EpilogueAuxScalePointer)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::EpilogueAuxScalePointer,
+                    &ptr as *const _ as *const c_void,
+                    std::mem::size_of::<u64>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets the leading dimension of the epilogue auxiliary buffer.
+    pub fn set_epilogue_aux_ld(&mut self, ld: i64) -> Result<()> {
+        let f = fns()?;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(EpilogueAuxLd)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::EpilogueAuxLd,
+                    &ld as *const _ as *const c_void,
+                    std::mem::size_of::<i64>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets the batch stride of the epilogue auxiliary buffer.
+    pub fn set_epilogue_aux_batch_stride(&mut self, stride: i64) -> Result<()> {
+        let f = fns()?;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(EpilogueAuxBatchStride)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::EpilogueAuxBatchStride,
+                    &stride as *const _ as *const c_void,
+                    std::mem::size_of::<i64>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets the device pointer where hipBLASLt writes `amax(|D|)` (FP8 dynamic scaling).
+    pub fn set_amax_d_pointer(&mut self, ptr: HipDeviceptr) -> Result<()> {
+        let f = fns()?;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(AmaxD)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::AmaxD,
+                    &ptr as *const _ as *const c_void,
+                    std::mem::size_of::<u64>(),
+                ),
+            )
+        }
+    }
+
+    /// Sets whether alpha/beta scalars live on host or device.
+    pub fn set_pointer_mode(&mut self, mode: PointerMode) -> Result<()> {
+        let f = fns()?;
+        let v = mode as u32;
+        unsafe {
+            check(
+                "hipblasLtMatmulDescSetAttribute(PointerMode)",
+                (f.hipblasLtMatmulDescSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatmulDescAttr::PointerMode,
+                    &v as *const u32 as *const c_void,
+                    std::mem::size_of::<u32>(),
+                ),
+            )
+        }
+    }
+
     #[inline]
     /// Returns the raw `hipblasLtMatmulDesc_t`.
     pub fn raw(&self) -> sys::HipblasLtMatmulDesc {
@@ -284,6 +637,23 @@ impl MatrixLayout {
         Ok(())
     }
 
+    /// Sets the matrix storage order (column-major or row-major).
+    pub fn set_order(&mut self, order: Order) -> Result<()> {
+        let f = fns()?;
+        let v = order as u32;
+        unsafe {
+            check(
+                "hipblasLtMatrixLayoutSetAttribute(Order)",
+                (f.hipblasLtMatrixLayoutSetAttribute)(
+                    self.raw,
+                    sys::HipblasLtMatrixLayoutAttr::Order,
+                    &v as *const u32 as *const c_void,
+                    std::mem::size_of::<u32>(),
+                ),
+            )
+        }
+    }
+
     #[inline]
     /// Returns the raw `hipblasLtMatrixLayout_t`.
     pub fn raw(&self) -> sys::HipblasLtMatrixLayout {
@@ -359,8 +729,8 @@ impl Drop for Preference {
 
 // ─── Heuristic + launch ─────────────────────────────────────────────────────
 
-/// Queries the best-ranked algorithm via `hipblasLtMatmulAlgoGetHeuristic`. Errors if none is returned.
-pub fn heuristic(
+/// Queries up to `max_algos` ranked algorithms via `hipblasLtMatmulAlgoGetHeuristic`.
+pub fn heuristics(
     blaslt: &BlasLt,
     desc: &MatmulDesc,
     a: &MatrixLayout,
@@ -368,9 +738,13 @@ pub fn heuristic(
     c: &MatrixLayout,
     d: &MatrixLayout,
     pref: &Preference,
-) -> Result<sys::HipblasLtMatmulHeuristicResult> {
+    max_algos: usize,
+) -> Result<Vec<sys::HipblasLtMatmulHeuristicResult>> {
+    if max_algos == 0 {
+        return Ok(Vec::new());
+    }
     let f = fns()?;
-    let mut out = sys::HipblasLtMatmulHeuristicResult::default();
+    let mut out = vec![sys::HipblasLtMatmulHeuristicResult::default(); max_algos];
     let mut returned: i32 = 0;
     unsafe {
         check(
@@ -383,18 +757,30 @@ pub fn heuristic(
                 c.raw,
                 d.raw,
                 pref.raw,
-                1,
-                &mut out,
+                max_algos as i32,
+                out.as_mut_ptr(),
                 &mut returned,
             ),
         )?;
     }
-    if returned == 0 {
-        return Err(Error::Other(
-            "hipblasLtMatmulAlgoGetHeuristic: no algorithms returned",
-        ));
-    }
+    out.truncate(returned.max(0) as usize);
     Ok(out)
+}
+
+/// Queries the best-ranked algorithm via `hipblasLtMatmulAlgoGetHeuristic`. Errors if none is returned.
+pub fn heuristic(
+    blaslt: &BlasLt,
+    desc: &MatmulDesc,
+    a: &MatrixLayout,
+    b: &MatrixLayout,
+    c: &MatrixLayout,
+    d: &MatrixLayout,
+    pref: &Preference,
+) -> Result<sys::HipblasLtMatmulHeuristicResult> {
+    let mut all = heuristics(blaslt, desc, a, b, c, d, pref, 1)?;
+    all.pop().ok_or(Error::Other(
+        "hipblasLtMatmulAlgoGetHeuristic: no algorithms returned",
+    ))
 }
 
 /// Execute `D = alpha · op(A) · op(B) + beta · C`.

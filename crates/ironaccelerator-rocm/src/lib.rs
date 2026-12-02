@@ -12,10 +12,12 @@
 //!
 //! ## Status
 //!
-//! Safe HIP driver wrappers (`drv`), HIPRTC kernel compilation with a
-//! race-free in-memory module cache (`kernel`), a size-class memory pool
-//! (`pool`), and a hipBLASLt matmul surface (`blas`). Device paths compile
-//! but are not yet validated on AMD hardware.
+//! Safe HIP driver wrappers (`drv`), `cudarc_compat`-shaped drop-in surface
+//! (`hip_compat`), HIPRTC kernel compilation with a race-free in-memory and
+//! on-disk code-object cache (`kernel`), a three-tier lock-free memory pool
+//! (`pool`), hipBLAS / hipBLASLt matmul wrappers (`blas`), and MIOpen handle
+//! plumbing (`miopen`). Device paths compile and are unit-tested where a
+//! GPU-less host permits, awaiting an AMD GPU runner for live validation.
 
 #![warn(missing_docs)]
 #![allow(
@@ -27,7 +29,9 @@
 pub mod backend;
 pub mod blas;
 pub mod drv;
+pub mod hip_compat;
 pub mod kernel;
+pub mod miopen;
 pub mod pool;
 
 pub use backend::{RocmBackend, ROCM_BACKEND};

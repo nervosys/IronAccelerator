@@ -41,4 +41,5 @@ pub mod hip;
 pub mod hipblas;
 pub mod hipblaslt;
 pub mod hiprtc;
+pub mod miopen;
 pub mod rccl;

@@ -12,8 +12,12 @@ use iron_rocm_sys::hipblas::{HipblasDataType, HipblasStatus};
 use iron_rocm_sys::hipblaslt::{
     HipblasComputeType as C, HipblasLtEpilogue, HipblasLtMatmulAlgo, HipblasLtMatmulDescAttr as D,
     HipblasLtMatmulHeuristicResult, HipblasLtMatmulPreferenceAttr, HipblasLtMatrixLayoutAttr as L,
+    HipblasLtOrder, HipblasPointerMode,
 };
 use iron_rocm_sys::hiprtc::HiprtcResult;
+use iron_rocm_sys::miopen::{
+    MiopenActivationMode, MiopenConvolutionMode, MiopenDataType, MiopenStatus,
+};
 use iron_rocm_sys::rccl::{RcclDataType, RcclRedOp, RcclResult, RcclUniqueId};
 
 #[test]
@@ -113,6 +117,10 @@ fn hipblaslt_attributes() {
     assert_eq!(L::Ld as u32, 6);
     assert_eq!(HipblasLtMatmulPreferenceAttr::MaxWorkspaceBytes as u32, 1);
     assert_eq!(HipblasLtEpilogue::GeluBias as u32, 36);
+    assert_eq!(HipblasLtOrder::Col as u32, 0);
+    assert_eq!(HipblasLtOrder::Row as u32, 1);
+    assert_eq!(HipblasPointerMode::Host as u32, 0);
+    assert_eq!(HipblasPointerMode::Device as u32, 1);
 }
 
 /// `hipblasLtMatmulHeuristicResult_t` arrays are written by the library; a
@@ -139,4 +147,37 @@ fn hiprtc_and_rccl() {
     assert_eq!(RcclDataType::F8E5M2 as u32, 11);
     assert_eq!(RcclRedOp::Avg as u32, 4);
     assert_eq!(std::mem::size_of::<RcclUniqueId>(), 128);
+}
+
+#[test]
+fn miopen_values() {
+    let status_names = [
+        "Success",
+        "NotInitialized",
+        "InvalidValue",
+        "BadParm",
+        "AllocFailed",
+        "InternalError",
+        "NotImplemented",
+        "UnknownError",
+        "UnsupportedOp",
+        "RedirectToHip",
+        "VersionMismatch",
+    ];
+    for (raw, name) in status_names.iter().enumerate() {
+        assert_eq!(MiopenStatus::from_raw(raw as u32).name(), Some(*name));
+    }
+    assert_eq!(MiopenDataType::Half as u32, 0);
+    assert_eq!(MiopenDataType::Float as u32, 1);
+    assert_eq!(MiopenDataType::Int32 as u32, 2);
+    assert_eq!(MiopenDataType::Int8 as u32, 3);
+    assert_eq!(MiopenDataType::BFloat16 as u32, 5);
+    assert_eq!(MiopenDataType::Double as u32, 6);
+    assert_eq!(MiopenDataType::Float8Fnuz as u32, 7);
+    assert_eq!(MiopenDataType::BFloat8Fnuz as u32, 8);
+    assert_eq!(MiopenDataType::Int64 as u32, 9);
+    assert_eq!(MiopenConvolutionMode::Convolution as u32, 0);
+    assert_eq!(MiopenConvolutionMode::Depthwise as u32, 3);
+    assert_eq!(MiopenActivationMode::Relu as u32, 3);
+    assert_eq!(MiopenActivationMode::Clamp as u32, 10);
 }

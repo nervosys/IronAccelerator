@@ -19,6 +19,8 @@ ironaccelerator-rocm-sys = { workspace = true }
 libloading = { workspace = true }
 once_cell  = { workspace = true }
 parking_lot = { workspace = true }
+# Per-instance per-thread storage — backs MemPool's lock-free front cache.
+thread_local = "1"
 
 [features]
 default = ["dynamic-loading"]
