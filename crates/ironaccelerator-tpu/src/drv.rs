@@ -18,10 +18,8 @@ static PLUGIN: OnceCell<Option<Plugin>> = OnceCell::new();
 
 struct Plugin {
     _lib: Library,
-    /// Opaque pointer to the `PJRT_Api` table. Non-null after
-    /// `GetPjrtApi` succeeds. Reserved for higher-layer graph compilation.
-    #[allow(dead_code)]
-    api: *const core::ffi::c_void,
+    /// Pointer to the `PJRT_Api` table returned by `GetPjrtApi`.
+    api: *const crate::pjrt::PjrtApi,
 }
 
 // SAFETY: `PJRT_Api` is a read-only function table owned by the plugin
@@ -49,8 +47,15 @@ fn plugin() -> Option<&'static Plugin> {
 }
 
 fn load_plugin() -> Option<Plugin> {
-    for name in CANDIDATES {
-        let lib = match unsafe { Library::new(*name) } {
+    let mut paths: Vec<String> = Vec::new();
+    if let Ok(custom) = std::env::var("IRON_PJRT_PLUGIN") {
+        if !custom.is_empty() {
+            paths.push(custom);
+        }
+    }
+    paths.extend(CANDIDATES.iter().map(|s| (*s).to_string()));
+    for name in &paths {
+        let lib = match unsafe { Library::new(name) } {
             Ok(l) => l,
             Err(_) => continue,
         };
@@ -58,7 +63,7 @@ fn load_plugin() -> Option<Plugin> {
             Ok(s) => s,
             Err(_) => continue,
         };
-        let api = unsafe { get_api() };
+        let api = unsafe { get_api() } as *const crate::pjrt::PjrtApi;
         if api.is_null() {
             continue;
         }
@@ -67,6 +72,11 @@ fn load_plugin() -> Option<Plugin> {
         return Some(Plugin { _lib: lib, api });
     }
     None
+}
+
+/// Raw `PJRT_Api` table pointer from the loaded plugin, if available.
+pub fn pjrt_api_ptr() -> Option<*const crate::pjrt::PjrtApi> {
+    plugin().map(|p| p.api)
 }
 
 /// Host-visible TPU topology, read from the Cloud TPU VM environment.

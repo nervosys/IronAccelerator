@@ -14,8 +14,11 @@
 //!
 //! ## Status
 //!
-//! v0.1 scaffold. Library probe via libloading; FFI bindings for `QnnApi.h`,
-//! `QnnContext.h`, `QnnGraph.h`, `QnnHtp.h` are tracked next.
+//! Header-pinned QNN v2.x FFI (`iron_qnn_sys`, 44 interface slots) with safe
+//! `Backend`, `Device`, `Context` (supporting both device-bound and null-device
+//! providers plus binary serialization to/from disk), `Graph`, and
+//! `OpConfigBuilder` wrappers. Validated on the Windows QNN CPU provider;
+//! Hexagon HTP execution awaits hardware.
 
 #![warn(missing_docs)]
 #![allow(clippy::missing_safety_doc)]

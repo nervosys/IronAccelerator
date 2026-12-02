@@ -264,9 +264,11 @@ impl Drop for Device {
 
 // ── Context ─────────────────────────────────────────────────────────────────
 
-/// A QNN context on a [`Device`], created via `QnnContext_create`.
+/// A QNN context created via `QnnContext_create` (with or without an explicit
+/// [`Device`]; providers such as QNN CPU require a null device handle).
 pub struct Context {
-    device: Arc<Device>,
+    backend: Arc<Backend>,
+    device: Option<Arc<Device>>,
     handle: Qnn_ContextHandle_t,
 }
 
@@ -276,37 +278,76 @@ unsafe impl Sync for Context {}
 impl Context {
     /// Creates an empty context on `device` via `QnnContext_create`.
     pub fn new(device: Arc<Device>) -> Result<Arc<Self>> {
-        let i = iface(device.backend.target)?;
+        let backend = device.backend.clone();
+        Self::create_inner(backend, Some(device))
+    }
+
+    /// Creates an empty context on `backend` passing a null `Qnn_DeviceHandle_t`.
+    /// Required for providers (such as the QNN CPU backend) that report explicit
+    /// `QnnDevice_create` as unsupported.
+    pub fn new_without_device(backend: Arc<Backend>) -> Result<Arc<Self>> {
+        Self::create_inner(backend, None)
+    }
+
+    fn create_inner(backend: Arc<Backend>, device: Option<Arc<Device>>) -> Result<Arc<Self>> {
+        let i = iface(backend.target)?;
+        let dev_handle = device
+            .as_ref()
+            .map(|d| d.handle)
+            .unwrap_or(std::ptr::null_mut());
         let mut h: Qnn_ContextHandle_t = std::ptr::null_mut();
         unsafe {
             check(
                 "QnnContext_create",
-                slot(device.backend.target, i.context_create, "QnnContext_create")?(
-                    device.backend.handle,
-                    device.handle,
+                slot(backend.target, i.context_create, "QnnContext_create")?(
+                    backend.handle,
+                    dev_handle,
                     std::ptr::null(),
                     &mut h,
                 ),
             )?;
         }
-        Ok(Arc::new(Self { device, handle: h }))
+        Ok(Arc::new(Self {
+            backend,
+            device,
+            handle: h,
+        }))
     }
 
     /// Rehydrate a context from a serialized binary blob (`.bin` produced by
     /// a prior `context_getBinary`).
     pub fn from_binary(device: Arc<Device>, blob: &[u8]) -> Result<Arc<Self>> {
-        let i = iface(device.backend.target)?;
+        let backend = device.backend.clone();
+        Self::from_binary_inner(backend, Some(device), blob)
+    }
+
+    /// Rehydrate a context from a serialized binary blob without an explicit
+    /// [`Device`] handle (passing `NULL` for `deviceHandle`).
+    pub fn from_binary_without_device(backend: Arc<Backend>, blob: &[u8]) -> Result<Arc<Self>> {
+        Self::from_binary_inner(backend, None, blob)
+    }
+
+    fn from_binary_inner(
+        backend: Arc<Backend>,
+        device: Option<Arc<Device>>,
+        blob: &[u8],
+    ) -> Result<Arc<Self>> {
+        let i = iface(backend.target)?;
+        let dev_handle = device
+            .as_ref()
+            .map(|d| d.handle)
+            .unwrap_or(std::ptr::null_mut());
         let mut h: Qnn_ContextHandle_t = std::ptr::null_mut();
         unsafe {
             check(
                 "QnnContext_createFromBinary",
                 slot(
-                    device.backend.target,
+                    backend.target,
                     i.context_createFromBinary,
                     "QnnContext_createFromBinary",
                 )?(
-                    device.backend.handle,
-                    device.handle,
+                    backend.handle,
+                    dev_handle,
                     std::ptr::null(),
                     blob.as_ptr() as *const c_void,
                     blob.len() as Qnn_ContextBinarySize_t,
@@ -315,12 +356,16 @@ impl Context {
                 ),
             )?;
         }
-        Ok(Arc::new(Self { device, handle: h }))
+        Ok(Arc::new(Self {
+            backend,
+            device,
+            handle: h,
+        }))
     }
 
     /// Serialize this context to bytes for later rehydration.
     pub fn to_binary(&self) -> Result<Vec<u8>> {
-        let target = self.device.backend.target;
+        let target = self.backend.target;
         let i = iface(target)?;
         let mut size: Qnn_ContextBinarySize_t = 0;
         unsafe {
@@ -353,10 +398,49 @@ impl Context {
         Ok(buf)
     }
 
+    /// Serialize this context and write the binary blob to `path`.
+    pub fn save_to_file(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        let bytes = self.to_binary()?;
+        std::fs::write(path.as_ref(), bytes).map_err(|e| Error::Precondition {
+            op: "Context::save_to_file",
+            msg: format!("write failed: {e}"),
+        })
+    }
+
+    /// Read a serialized context binary from `path` and rehydrate it on `device`.
+    pub fn load_from_file(
+        device: Arc<Device>,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Arc<Self>> {
+        let bytes = std::fs::read(path.as_ref()).map_err(|e| Error::Precondition {
+            op: "Context::load_from_file",
+            msg: format!("read failed: {e}"),
+        })?;
+        Self::from_binary(device, &bytes)
+    }
+
+    /// Read a serialized context binary from `path` and rehydrate it on `backend`
+    /// without an explicit [`Device`].
+    pub fn load_from_file_without_device(
+        backend: Arc<Backend>,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Arc<Self>> {
+        let bytes = std::fs::read(path.as_ref()).map_err(|e| Error::Precondition {
+            op: "Context::load_from_file_without_device",
+            msg: format!("read failed: {e}"),
+        })?;
+        Self::from_binary_without_device(backend, &bytes)
+    }
+
     #[inline]
-    /// Returns the device this context was created on.
-    pub fn device(&self) -> &Arc<Device> {
-        &self.device
+    /// Returns the backend this context belongs to.
+    pub fn backend(&self) -> &Arc<Backend> {
+        &self.backend
+    }
+    #[inline]
+    /// Returns the device this context was created on, if any.
+    pub fn device(&self) -> Option<&Arc<Device>> {
+        self.device.as_ref()
     }
     #[inline]
     /// Returns the raw `Qnn_ContextHandle_t`.
@@ -367,7 +451,7 @@ impl Context {
 
 impl Drop for Context {
     fn drop(&mut self) {
-        if let Ok(i) = iface(self.device.backend.target) {
+        if let Ok(i) = iface(self.backend.target) {
             if let Some(free) = i.context_free {
                 unsafe {
                     let _ = free(self.handle, std::ptr::null_mut());
@@ -392,7 +476,7 @@ unsafe impl Sync for Graph {}
 impl Graph {
     /// Creates a named graph in `context` via `QnnGraph_create`.
     pub fn new(context: Arc<Context>, name: &str) -> Result<Self> {
-        let i = iface(context.device.backend.target)?;
+        let i = iface(context.backend.target)?;
         let cname = CString::new(name).map_err(|_| Error::Precondition {
             op: "Graph::new",
             msg: "name contains NUL".into(),
@@ -401,17 +485,44 @@ impl Graph {
         unsafe {
             check(
                 "QnnGraph_create",
-                slot(
-                    context.device.backend.target,
-                    i.graph_create,
-                    "QnnGraph_create",
-                )?(context.handle, cname.as_ptr(), std::ptr::null(), &mut h),
+                slot(context.backend.target, i.graph_create, "QnnGraph_create")?(
+                    context.handle,
+                    cname.as_ptr(),
+                    std::ptr::null(),
+                    &mut h,
+                ),
             )?;
         }
         Ok(Self {
             context,
             handle: h,
             finalized: false,
+        })
+    }
+
+    /// Retrieves a finalized graph by `name` from a rehydrated binary
+    /// [`Context`] via `QnnGraph_retrieve`.
+    pub fn retrieve(context: Arc<Context>, name: &str) -> Result<Self> {
+        let i = iface(context.backend.target)?;
+        let cname = CString::new(name).map_err(|_| Error::Precondition {
+            op: "Graph::retrieve",
+            msg: "name contains NUL".into(),
+        })?;
+        let mut h: Qnn_GraphHandle_t = std::ptr::null_mut();
+        unsafe {
+            check(
+                "QnnGraph_retrieve",
+                slot(
+                    context.backend.target,
+                    i.graph_retrieve,
+                    "QnnGraph_retrieve",
+                )?(context.handle, cname.as_ptr(), &mut h),
+            )?;
+        }
+        Ok(Self {
+            context,
+            handle: h,
+            finalized: true,
         })
     }
 
@@ -429,7 +540,7 @@ impl Graph {
                 msg: "graph already finalized".into(),
             });
         }
-        let target = self.context.device.backend.target;
+        let target = self.context.backend.target;
         let i = iface(target)?;
         let add = slot(target, i.graph_addNode, "QnnGraph_addNode")?;
         unsafe { check("QnnGraph_addNode", add(self.handle, *op_config)) }
@@ -440,12 +551,12 @@ impl Graph {
         if self.finalized {
             return Ok(());
         }
-        let i = iface(self.context.device.backend.target)?;
+        let i = iface(self.context.backend.target)?;
         unsafe {
             check(
                 "QnnGraph_finalize",
                 slot(
-                    self.context.device.backend.target,
+                    self.context.backend.target,
                     i.graph_finalize,
                     "QnnGraph_finalize",
                 )?(self.handle, std::ptr::null_mut(), std::ptr::null_mut()),
@@ -474,12 +585,12 @@ impl Graph {
                 msg: "graph not finalized".into(),
             });
         }
-        let i = iface(self.context.device.backend.target)?;
+        let i = iface(self.context.backend.target)?;
         unsafe {
             check(
                 "QnnGraph_execute",
                 slot(
-                    self.context.device.backend.target,
+                    self.context.backend.target,
                     i.graph_execute,
                     "QnnGraph_execute",
                 )?(
@@ -509,6 +620,101 @@ impl Graph {
     /// Returns `true` once [`Graph::finalize`] has succeeded.
     pub fn is_finalized(&self) -> bool {
         self.finalized
+    }
+}
+
+// ── OpConfig builder ───────────────────────────────────────────────────────
+
+/// Owned helper that keeps the NUL-terminated operator strings alive while
+/// building a [`sys::QnnOpConfig`] suitable for [`Graph::add_node_raw`].
+pub struct OpConfigBuilder {
+    name: CString,
+    package_name: CString,
+    type_name: CString,
+    params: *mut c_void,
+    num_params: u32,
+    inputs: *mut sys::QnnTensor,
+    num_inputs: u32,
+    outputs: *mut sys::QnnTensor,
+    num_outputs: u32,
+}
+
+impl OpConfigBuilder {
+    /// Start an op config with node `name`, QNN `package_name` (e.g.
+    /// `"qti.aisw"`), and operator `type_name` (e.g. `"MatMul"`).
+    pub fn new(name: &str, package_name: &str, type_name: &str) -> Result<Self> {
+        let to_c = |s: &str, field: &'static str| {
+            CString::new(s).map_err(|_| Error::Precondition {
+                op: field,
+                msg: "string contains NUL".into(),
+            })
+        };
+        Ok(Self {
+            name: to_c(name, "OpConfigBuilder::name")?,
+            package_name: to_c(package_name, "OpConfigBuilder::package_name")?,
+            type_name: to_c(type_name, "OpConfigBuilder::type_name")?,
+            params: std::ptr::null_mut(),
+            num_params: 0,
+            inputs: std::ptr::null_mut(),
+            num_inputs: 0,
+            outputs: std::ptr::null_mut(),
+            num_outputs: 0,
+        })
+    }
+
+    /// Attach raw `Qnn_Param_t` array pointers.
+    ///
+    /// # Safety
+    /// `params` must remain valid for `num_params` elements until after the
+    /// resulting `QnnOpConfig` is passed to `QnnGraph_addNode`.
+    pub unsafe fn with_params_raw(mut self, params: *mut c_void, num_params: u32) -> Self {
+        self.params = params;
+        self.num_params = num_params;
+        self
+    }
+
+    /// Attach raw input `Qnn_Tensor_t` array pointers.
+    ///
+    /// # Safety
+    /// `inputs` must remain valid for `num_inputs` elements until after
+    /// `QnnGraph_addNode`.
+    pub unsafe fn with_inputs_raw(mut self, inputs: *mut sys::QnnTensor, num_inputs: u32) -> Self {
+        self.inputs = inputs;
+        self.num_inputs = num_inputs;
+        self
+    }
+
+    /// Attach raw output `Qnn_Tensor_t` array pointers.
+    ///
+    /// # Safety
+    /// `outputs` must remain valid for `num_outputs` elements until after
+    /// `QnnGraph_addNode`.
+    pub unsafe fn with_outputs_raw(
+        mut self,
+        outputs: *mut sys::QnnTensor,
+        num_outputs: u32,
+    ) -> Self {
+        self.outputs = outputs;
+        self.num_outputs = num_outputs;
+        self
+    }
+
+    /// Produce the C-ABI [`sys::QnnOpConfig`] borrowing this builder's strings.
+    pub fn as_raw(&self) -> sys::QnnOpConfig {
+        sys::QnnOpConfig {
+            version: sys::QNN_OPCONFIG_VERSION_1,
+            v1: sys::QnnOpConfigV1 {
+                name: self.name.as_ptr(),
+                packageName: self.package_name.as_ptr(),
+                typeName: self.type_name.as_ptr(),
+                numOfParams: self.num_params,
+                params: self.params,
+                numOfInputs: self.num_inputs,
+                inputTensors: self.inputs,
+                numOfOutputs: self.num_outputs,
+                outputTensors: self.outputs,
+            },
+        }
     }
 }
 

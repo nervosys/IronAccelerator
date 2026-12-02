@@ -185,7 +185,13 @@ pub struct QnnInterfaceV2 {
             Qnn_SignalHandle_t,
         ) -> Qnn_ErrorHandle_t,
     >,
-    pub graph_retrieve: QnnUntypedFn,
+    pub graph_retrieve: Option<
+        unsafe extern "C" fn(
+            Qnn_ContextHandle_t,
+            *const c_char,
+            *mut Qnn_GraphHandle_t,
+        ) -> Qnn_ErrorHandle_t,
+    >,
     pub graph_execute: Option<
         unsafe extern "C" fn(
             Qnn_GraphHandle_t,

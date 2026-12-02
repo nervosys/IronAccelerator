@@ -150,6 +150,7 @@ fn typed_slot_signatures() {
     });
     sig::<unsafe extern "C" fn(H, QnnOpConfig) -> E>(|i| i.graph_addNode);
     sig::<unsafe extern "C" fn(H, H, H) -> E>(|i| i.graph_finalize);
+    sig::<unsafe extern "C" fn(H, *const c_char, *mut H) -> E>(|i| i.graph_retrieve);
     sig::<unsafe extern "C" fn(H, *const QnnTensor, u32, *mut QnnTensor, u32, H, H) -> E>(|i| {
         i.graph_execute
     });
