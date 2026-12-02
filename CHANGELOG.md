@@ -6,6 +6,63 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-02
+
+### Added
+
+- **rocm:** upgraded `pool::MemPool` to the full three-tier recycling design
+  matching CUDA (lock-free per-thread front cache via `ThreadLocal<UnsafeCell>`
+  → shared `parking_lot::Mutex` back cache → `hipMallocAsync`), with
+  `PooledBuf` dereferencing to `DeviceBuf`, `alloc_zeros`, `shrink`, and
+  `into_inner`.
+- **rocm:** `hip_compat` module mirroring `ironaccelerator_cuda::cudarc_compat`
+  (`HipDevice`, `HipSlice`, `HipView`, `HipViewMut`, `HipStream`,
+  `HipStreamExt`, `LaunchAsync`, `DevicePtr`, `CodeObject`, `compile_hip`,
+  `result::*`) plus `drv` helpers (`Priority`, `ZeroBits`, `LaunchArgs`,
+  `Device::mem_get_info`, `DeviceBuf::{alloc_zeros, from_host, try_clone,
+  slice, view}`).
+- **rocm:** persistent on-disk HIPRTC code-object cache in `kernel`
+  (`IRON_ROCM_CO_CACHE`, `IRON_ROCM_CO_CACHE_DIR`).
+- **rocm / rocm-sys:** MIOpen FFI (`iron_rocm_sys::miopen`, header-pinned) and
+  safe handle/descriptor plumbing (`ironaccelerator_rocm::miopen`); classic
+  hipBLAS handle cache (`blas::Blas` + `blas_handle_for`) and expanded
+  hipBLASLt `MatmulDesc` / `MatrixLayout` attribute setters + multi-algo
+  `heuristics`; `hipMemGetInfo` in `iron_rocm_sys::hip`.
+- **dx12:** `DescriptorHeap`, `DescriptorHeapType`, `CpuDescriptorHandle`,
+  `GpuDescriptorHandle`, `Context::descriptor_heap`, `dispatch_with_tables`
+  (handling the Windows MSVC COM hidden-`RetVal` ABI for
+  `GetCPUDescriptorHandleForHeapStart` / `GetGPUDescriptorHandleForHeapStart`);
+  async submission (`dispatch_async`, `FenceTicket`, `is_completed`, `wait`,
+  `wait_idle`); and size-class recycling `MemPool` — all pinned against
+  `d3d12.h` and live-verified on hardware.
+- **vulkan:** size-class recycling `compute::MemPool` + `PooledBuffer`,
+  live-verified for `VkBuffer` reuse on hardware.
+- **levelzero:** `zeDeviceGetCommandQueueGroupProperties` FFI + COMPUTE
+  queue-group ordinal selection (header-pinned against `ze_api.h`) and
+  USM `compute::MemPool`.
+- **metal:** `MTLHeap`-backed `pool::MemPool` (under `cfg(target_vendor = "apple")`)
+  with platform-independent bucket math unit tests.
+- **tpu:** header-pinned OpenXLA PJRT C-API bindings (`pjrt::PjrtApi`,
+  `Client`, `DeviceInfo`, `Buffer`, `LoadedExecutable`, `ProgramFormat`,
+  `stablehlo_add_one_f32`), `IRON_PJRT_PLUGIN` loader override, and
+  `tests/pjrt_roundtrip.rs`.
+- **qnn / qnn-sys:** device-optional contexts (`Context::new_without_device`,
+  `from_binary_without_device`, `save_to_file`, `load_from_file`),
+  `Graph::retrieve` (`QnnGraph_retrieve`), `OpConfigBuilder`, and
+  `tests/context_roundtrip.rs`.
+- **docs:** Trainium2 (Trn2) FP8 compilation/runtime guide in
+  `docs/backends/neuron.md`, plus compatibility validation notes in
+  `docs/backends/{NVDRIVER_PARITY,neuron,qnn}.md` and refreshed
+  `ROADMAP.md` / `docs/backends/STATUS.md` / `README.md`.
+
+### Fixed
+
+- **rocm:** `blas::handle_for` now uses double-checked insertion so concurrent
+  first-use misses converge on one shared `Arc<BlasLt>`.
+- **cuda:** `tests/driver_extras.rs` now gates its four NVRTC compile tests on
+  `sys::nvrtc::is_available()` so driver-only NVIDIA hosts (without the CUDA
+  Toolkit installed) skip cleanly instead of panicking.
+
 ## [3.1.1] - 2026-12-01
 
 ### Fixed
