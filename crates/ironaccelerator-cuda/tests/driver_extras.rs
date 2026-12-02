@@ -10,6 +10,10 @@ fn have_cuda() -> bool {
     matches!(Device::count(), Ok(n) if n > 0)
 }
 
+fn have_nvrtc() -> bool {
+    have_cuda() && sys::nvrtc::is_available()
+}
+
 /// Serialises the tests in this file. `graph_capture_honours_every_mode`
 /// captures in `CU_STREAM_CAPTURE_MODE_GLOBAL`, which the driver invalidates
 /// if *any* thread makes an unsafe call (e.g. a synchronous allocation) during
@@ -44,7 +48,8 @@ void noop(float* x, unsigned int n) {
 #[test]
 fn function_attribute_round_trip() {
     let _gpu = gpu_lock();
-    if !have_cuda() {
+    if !have_nvrtc() {
+        eprintln!("SKIPPED function_attribute_round_trip: CUDA driver or NVRTC not available");
         return;
     }
     let dev = Device::open(0).unwrap();
@@ -71,7 +76,10 @@ fn function_attribute_round_trip() {
 #[test]
 fn occupancy_query_returns_plausible_block_count() {
     let _gpu = gpu_lock();
-    if !have_cuda() {
+    if !have_nvrtc() {
+        eprintln!(
+            "SKIPPED occupancy_query_returns_plausible_block_count: CUDA driver or NVRTC not available"
+        );
         return;
     }
     let dev = Device::open(0).unwrap();
@@ -100,7 +108,10 @@ extern "C" __global__ void noop(){}
 #[test]
 fn module_global_lookup_returns_pointer_and_size() {
     let _gpu = gpu_lock();
-    if !have_cuda() {
+    if !have_nvrtc() {
+        eprintln!(
+            "SKIPPED module_global_lookup_returns_pointer_and_size: CUDA driver or NVRTC not available"
+        );
         return;
     }
     let dev = Device::open(0).unwrap();
@@ -116,7 +127,8 @@ fn module_global_lookup_returns_pointer_and_size() {
 #[test]
 fn cooperative_launch_runs() {
     let _gpu = gpu_lock();
-    if !have_cuda() {
+    if !have_nvrtc() {
+        eprintln!("SKIPPED cooperative_launch_runs: CUDA driver or NVRTC not available");
         return;
     }
     let dev = Device::open(0).unwrap();
