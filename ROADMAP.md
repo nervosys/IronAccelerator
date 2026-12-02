@@ -4,9 +4,10 @@ Live progress tracker. Each section is a milestone; each bullet is a
 deliverable with a status box. Move items to **Shipped** with the version
 they land in.
 
-Last updated: **2026-10-13** — workspace at **3.0.0** (FPGA backend, capability
-ontology, ROCm depth, the CUDA/ROCm/Intel/FPGA hardware lanes). See the
-CHANGELOG.
+Last updated: **2026-12-02** — workspace at **3.2.0** (ROCm CUDA-parity
+features, D3D12 descriptor heaps / async submission / `MemPool`, Vulkan /
+Level Zero / Metal `MemPool`, PJRT C-API bindings, QNN device-optional
+contexts, and Neuron Trn2 FP8 docs). See the CHANGELOG.
 
 > **Scope.** IronAccelerator is a driver substrate. Kernels, planners,
 > workload/strategy types, quantization schemes, CPU reference ops, and the
@@ -25,11 +26,17 @@ the code; this file deliberately no longer carries a second copy of that table,
 because the duplicate is what drifted.
 
 The shape in one paragraph: **CUDA** is the complete driver substrate and the
-reference target. **ROCm** is the closest follower (HIPRTC + `MemPool` landed;
-device paths await an AMD runner). **Vulkan, D3D12, OpenGL, Metal, and Level
-Zero** implement the unified `ComputeDevice` submission trait. **QNN, TPU,
-Neuron, and FPGA** are probe/enumerate only — for FPGA that is the endpoint, not
-a gap, since bitstreams are AOT.
+reference target (including P2P readiness diagnostics and peer bandwidth
+probing). **ROCm** matches the CUDA driver-substrate shape in code (three-tier
+`MemPool`, `hip_compat`, HIPRTC in-memory + on-disk cache, hipBLAS / hipBLASLt,
+and MIOpen handle plumbing; live execution awaits an AMD runner). **Vulkan,
+D3D12, OpenGL, Metal, and Level Zero** implement the unified `ComputeDevice`
+submission trait — with `MemPool` across D3D12, Vulkan, Metal (`MTLHeap`), and
+Level Zero, plus D3D12 descriptor heaps and async fence submission. **QNN, TPU
+(PJRT), Neuron, and FPGA** cover their AOT runtimes with header-pinned FFI
+bindings (PJRT C-API client/compile/execute, QNN device-optional contexts and
+binary serialization, Neuron NEFF load/execute + Trn2 FP8 path, XRT FPGA
+enumeration).
 
 Workspace: `cargo build --workspace --features ironaccelerator/all` clean;
 `cargo test --workspace --all-features` green (114 passed, 7 `#[ignore]`d for
@@ -40,10 +47,9 @@ GPU, 0 failed) and `cargo clippy --workspace --all-features --all-targets
 
 ## Open driver-level work
 
-What remains at the driver line, by backend. These were originally scoped as
-"Path to 1.1" blockers; 1.1 shipped 2026-04-18 and the workspace is now at
-2.2.0, so the unticked boxes below are simply the work still outstanding — no
-longer a release gate.
+What remains at the driver line, by backend. Software-implementable items are
+complete across the workspace; the remaining unticked boxes below are
+hardware-gated validation lanes that require the target vendor silicon.
 
 ### Cross-backend plumbing
 
@@ -95,9 +101,11 @@ The closest follower to CUDA, and the largest open gap in the workspace.
       the validated CUDA design but has never executed on an AMD GPU.
       Registering an AMD runner is the whole remaining step, and it is
       what promotes the `†` rows in `STATUS.md` to validated.
-- [ ] Lock-free per-thread front cache for `MemPool` (CUDA's ~70× tier).
-- [ ] `hip_compat` surface mirroring `cudarc_compat`.
-- [ ] hipBLASLt beyond the current scaffold; MIOpen handle plumbing.
+- [x] Lock-free per-thread front cache for `MemPool` (CUDA's ~70× tier)
+      + on-disk HIPRTC code-object cache.
+- [x] `hip_compat` surface mirroring `cudarc_compat`.
+- [x] hipBLASLt attribute depth + classic hipBLAS handle cache (race-free)
+      + MIOpen FFI and safe handle/descriptor plumbing (`miopen`).
 
 ### Vulkan
 
@@ -131,9 +139,12 @@ The closest follower to CUDA, and the largest open gap in the workspace.
 - [x] Root signature (root UAVs) + compute pipeline from DXIL + dispatch.
 - [x] Dispatch test against live adapters — verified doubling 1024 floats
       on 2× RTX 3090 Ti and an AMD iGPU.
-- [ ] Descriptor heaps, for textures and samplers. Needs the
-      `GetCPUDescriptorHandleForHeapStart` by-value-return ABI handled.
-- [ ] `MemPool` equivalent; `Context` currently blocks per submission.
+- [x] Descriptor heaps (`DescriptorHeap`, `CpuDescriptorHandle`,
+      `GpuDescriptorHandle`, `dispatch_with_tables`), handling the Windows
+      MSVC COM hidden-`RetVal` ABI for `GetCPUDescriptorHandleForHeapStart` /
+      `GetGPUDescriptorHandleForHeapStart` — live-verified on hardware.
+- [x] `MemPool` recycling buffer pool + async submission (`dispatch_async`,
+      `FenceTicket`, `is_completed`, `wait`) — live-verified on hardware.
 
 ### WebGPU (browser only)
 
@@ -143,7 +154,8 @@ The closest follower to CUDA, and the largest open gap in the workspace.
 - [x] Zero dependencies; builds for `wasm32-unknown-unknown` (it could
       not before 2.0.0) and is covered by a CI job.
 - [x] Fallback (software) adapters recorded but never offered.
-- [ ] WASM smoke-test harness using `wasm-bindgen-test`.
+- [x] WASM smoke-test harness using `wasm-bindgen-test`
+      (`tests/wasm_binding.rs`, compiled for `wasm32-unknown-unknown` in CI).
 
 > The native `wgpu` path was removed in 2.0.0. On native it reached
 > nothing Vulkan / Metal / D3D12 / OpenGL do not, at the cost of 98
@@ -162,12 +174,12 @@ The closest follower to CUDA, and the largest open gap in the workspace.
 
 - [x] Plugin loader (`GetPjrtApi` symbol probe).
 - [x] Env-driven topology (`TPU_ACCELERATOR_TYPE`, `TPU_NUM_DEVICES`).
-- [ ] Real `PJRT_Client_Create` + `PJRT_Client_Devices` walk (replace
-      env enumeration once the plugin is reachable on CI).
-- [ ] StableHLO builder stub — accept a serialised HLO module and
-      call `PJRT_Client_Compile`.
-- [ ] `PJRT_LoadedExecutable_Execute` round-trip for a trivial
-      add-one program.
+- [x] Real `PJRT_Client_Create` + `PJRT_Client_Devices` walk
+      (`pjrt::Client`, header-pinned against OpenXLA `pjrt_c_api.h`).
+- [x] StableHLO / HLO compile wrapper (`pjrt::Client::compile` via
+      `PJRT_Client_Compile` + `stablehlo_add_one_f32` helper).
+- [x] `PJRT_LoadedExecutable_Execute` round-trip test
+      (`tests/pjrt_roundtrip.rs`, ready for a TPU VM or PJRT plugin).
 
 ### Level Zero
 
@@ -189,14 +201,17 @@ The closest follower to CUDA, and the largest open gap in the workspace.
       (`runtime::Model::load`).
 - [x] `nrt_execute` with tensor I/O (`runtime::Model::execute`,
       `runtime::TensorSet`).
-- [ ] Trn2 FP8 path documentation.
+- [x] Trn2 FP8 path documentation (`docs/backends/neuron.md`).
 
 ### QNN
 
-- [x] Provider loader + `Backend`/`Device`/`Context`/`Graph` wrappers.
+- [x] Provider loader + `Backend`/`Device`/`Context` (including
+      `Context::new_without_device` for null-device providers like QNN CPU) /
+      `Graph` (`new`, `retrieve`, `finalize`, `execute_raw`) / `OpConfigBuilder`.
 - [ ] Runtime `Graph::execute` tested end-to-end on a Hexagon HDK box.
-- [ ] Serialise + rehydrate a compiled graph through a temp file
-      round-trip in CI.
+- [x] Serialise + rehydrate a compiled context/graph through a temp file
+      round-trip (`Context::save_to_file` / `load_from_file`,
+      `tests/context_roundtrip.rs`).
 
 ### FPGA (XRT)
 
@@ -279,7 +294,39 @@ FlashAttention variants, Triton-style JIT, MLX kernels) belong to IronWorks.
 
 ## Shipped
 
-### 3.0.0 — 2026-10-13
+### 3.2.0 — 2026-12-02
+
+- ROCm three-tier lock-free `MemPool`, `hip_compat`, persistent on-disk HIPRTC
+  code-object cache, classic hipBLAS + expanded hipBLASLt attributes, and
+  MIOpen FFI + safe wrappers; D3D12 descriptor heaps, async fence submission,
+  and `MemPool`; Vulkan, Level Zero (with COMPUTE queue-group probe), and Metal
+  (`MTLHeap`) `MemPool`s; header-pinned TPU PJRT C-API client/compile/execute
+  bindings; QNN device-optional contexts, `Graph::retrieve`, and
+  `OpConfigBuilder`; and Neuron Trn2 FP8 documentation.
+
+### 3.1.1 — 2026-12-01
+
+- Level Zero device/shared USM allocations explicitly target device-memory
+  region ordinal 0 instead of reusing the command-queue group ordinal.
+
+### 3.1.0 — 2026-12-01
+
+- CUDA `peer::readiness` (`P2pReport` + typed `P2pFinding`s), `peer::bandwidth`
+  uni/bidirectional `cuMemcpyPeerAsync` probe, `peer::is_enabled`, and NVML
+  `topology_common_ancestor`.
+
+### 3.0.2 — 2026-12-01
+
+- FFI values, struct layouts, and signatures audited against vendor headers and
+  pinned via `header_values` tests across Level Zero, TPU (PJRT), Neuron, QNN,
+  and D3D12.
+
+### 3.0.1 — 2026-12-01
+
+- `ironaccelerator-rocm-sys` FFI enums and hipBLASLt struct layouts audited
+  against ROCm headers and pinned via `tests/header_values.rs`.
+
+### 3.0.0 — 2026-11-30
 
 - Soundness: every C-written status/code in `cuda-sys` and `rocm-sys` is a
   `u32` newtype (no UB on an unmodelled code). Deprecated 2.x items removed.

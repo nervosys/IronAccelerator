@@ -1,7 +1,7 @@
 # Backend hardware support — honest status
 
 This doc tracks what each backend crate actually supplies, what's tested
-against a live device, and what's still scaffold, as of **2.2.0**. The CUDA
+against a live device, and what's still scaffold, as of **3.2.0**. The CUDA
 crate is the reference target; "parity with CUDA" below means matching the same
 driver-substrate surface shape (Device / Stream / Event / DeviceBuf / Module /
 Function / kernel compile / memcpy / library handles).
@@ -20,17 +20,17 @@ without the other:
 
 | Backend            | Driver wrappers        | `ComputeDevice` | Vendor libs            | Runtime kernel compile      | Live-GPU tests                | cudarc-shaped compat | MemPool equivalent |
 | ------------------ | ---------------------- | --------------- | ---------------------- | --------------------------- | ----------------------------- | -------------------- | ------------------ |
-| **CUDA**           | ✅ full                | n/a (own stack) | ✅ 12 libs             | ✅ NVRTC + disk cache       | ✅ 52 test fns, `cuda` CI lane | ✅ `cudarc_compat`   | ✅ `MemPool`       |
-| **D3D12**          | ✅ enumerate + compute | ✅              | n/a                    | ❌ bring your own DXIL      | ✅ dispatch on 3 adapters      | ❌                   | ❌                 |
-| **Vulkan**         | ✅ enumerate + compute | ✅              | n/a                    | ❌ bring your own SPIR-V    | ✅ dispatch on 3 devices       | ❌                   | ❌                 |
+| **CUDA**           | ✅ full                | n/a (own stack) | ✅ 15 libs             | ✅ NVRTC + disk cache       | ✅ 52+ test fns, `cuda` CI lane | ✅ `cudarc_compat`   | ✅ `MemPool`       |
+| **D3D12**          | ✅ enumerate + compute + heaps + async | ✅ | n/a                    | ❌ bring your own DXIL      | ✅ dispatch + heaps + pool on 3 adapters | ❌         | ✅ `MemPool`       |
+| **Vulkan**         | ✅ enumerate + compute | ✅              | n/a                    | ❌ bring your own SPIR-V    | ✅ dispatch + pool on 3 devices | ❌                 | ✅ `MemPool`       |
 | **OpenGL**         | ✅ enumerate + compute | ✅              | n/a                    | ✅ GLSL (driver compiles)   | ✅ dispatch on WGL 4.3         | ❌                   | ❌                 |
-| **Metal**          | ✅ enumerate + compute | ✅              | ⏳ (MPS dropped as workload-level) | ❌ bring your own `.metallib` | ✅ `metal-live` on hosted CI  | ❌               | ❌                 |
-| **Level Zero**     | ✅ enumerate + compute | ✅              | n/a                    | ❌ bring your own SPIR-V    | ⏳ builds; needs Intel GPU     | ❌                   | ❌                 |
-| **ROCm**           | ✅ HIP full            | ❌              | ⏳ hipBLASLt scaffold  | ✅ HIPRTC † (not live-tested) | ❌ no AMD GPU on CI host     | ❌                   | ⚠️ shared-tier † (not live-tested) |
-| **Qualcomm (QNN)** | ⚠️ AOT graph substrate | ❌ (AOT model)  | ⏳ QNN SDK FFI partial | n/a (QNN graphs are AOT)    | ❌ no SDK/device here          | ❌                   | ❌                 |
-| **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ needs browser harness       | ❌                   | ❌                 |
-| **TPU (PJRT)**     | ⚠️ env/plugin probe    | ❌              | n/a                    | n/a (PJRT plugin is AOT)    | ❌ needs TPU VM                | ❌                   | ❌                 |
-| **AWS Neuron**     | ⚠️ `libnrt` probe + NEFF load/execute (untested) | ❌              | n/a                    | n/a (NEFF is AOT)           | ❌ needs trn/inf instance      | ❌                   | ❌                 |
+| **Metal**          | ✅ enumerate + compute | ✅              | ⏳ (MPS dropped as workload-level) | ❌ bring your own `.metallib` | ✅ `metal-live` on hosted CI  | ❌               | ✅ `MTLHeap` `MemPool` † |
+| **Level Zero**     | ✅ enumerate + compute + queue-group probe | ✅ | n/a          | ❌ bring your own SPIR-V    | ⏳ header-pinned; needs Intel GPU | ❌               | ✅ `MemPool` †     |
+| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS/Lt + MIOpen † | ✅ HIPRTC + disk cache †   | ❌ no AMD GPU on CI host     | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` † |
+| **Qualcomm (QNN)** | ✅ AOT graph substrate (header-pinned) | ❌ (AOT model) | ✅ QNN v2 FFI (44 slots) | n/a (QNN graphs are AOT) | ⚠️ CPU provider validated; HTP needs device | ❌ | ❌ |
+| **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ `wasm-bindgen-test` harness | ❌                  | ❌                 |
+| **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
+| **AWS Neuron**     | ✅ `libnrt` probe + NEFF load/execute † | ❌ | n/a             | n/a (NEFF is AOT)           | ❌ ABI-verified; needs trn/inf | ❌                 | ❌                 |
 | **FPGA**           | ⚠️ XRT `xclProbe`      | ❌ (AOT bitstream) | n/a                 | n/a (bitstream is AOT)      | ❌ needs XRT + card            | ❌                   | ❌                 |
 
 ✅ = shipped and exercised against a real device (or the closest equivalent)
@@ -101,14 +101,17 @@ on real hardware.** Implements `ComputeDevice`.
 - `crates/ironaccelerator-dx12/src/compute.rs` — COMPUTE queue, allocator,
   command list, fence, committed buffers in all three heaps, staged
   upload/download with barriers, root signatures, compute pipelines from DXIL,
-  and dispatch.
+  descriptor heaps (`DescriptorHeap` with Windows COM `RetVal` ABI for
+  `GetCPUDescriptorHandleForHeapStart` / `GetGPUDescriptorHandleForHeapStart`),
+  async submission (`dispatch_async` / `FenceTicket` / `wait`), and a
+  size-class recycling `MemPool`.
 - Verified against 2× RTX 3090 Ti + an AMD integrated part: 3 adapters, matching
-  `Win32_VideoController` exactly in count and order, dispatch correctly doubling
-  1024 floats on each.
+  `Win32_VideoController` exactly in count and order; async dispatch doubling
+  1024 floats on each, shader-visible CBV/SRV/UAV + sampler descriptor heaps,
+  and `MemPool` VA recycling all verified live.
 
-**Missing for full parity with CUDA:** descriptor heaps (textures and samplers),
-a `MemPool` equivalent, a cudarc-shaped surface, and async submission (`Context`
-blocks on a fence per submit).
+**Missing for full parity with CUDA:** a cudarc-shaped surface (D3D12 targets
+the `ComputeDevice` surface instead).
 
 ### Vulkan
 
@@ -118,17 +121,19 @@ Implements `ComputeDevice`.
 - `crates/ironaccelerator-vulkan/src/drv.rs` — physical-device enumeration,
   queue-family probe, compute-capability surfacing (subgroup size, FP16/INT8).
 - `crates/ironaccelerator-vulkan/src/compute.rs` — `Context`, `Buffer`,
-  `ComputePipeline`: load a SPIR-V module and dispatch a compute shader.
-- `tests/dispatch.rs` verifies the generic `ComputeDevice` round-trip on the
-  host's real Vulkan ICDs (3 devices).
+  `ComputePipeline`, and size-class recycling `MemPool`: load a SPIR-V module
+  and dispatch a compute shader.
+- `tests/dispatch.rs` and `compute::tests` verify the generic `ComputeDevice`
+  round-trip and `MemPool` `VkBuffer` recycling on the host's real Vulkan ICDs
+  (3 devices).
 
 **Removed for scope (2.0.0):** `src/kernels.rs` (shipped SAXPY/GEMM source) and
 `src/shader.rs` (WGSL → SPIR-V via `naga`). Shader source and translation are
 toolchain concerns, not driver ones; Vulkan ingests SPIR-V, so the backend takes
 SPIR-V.
 
-**Missing for full parity with CUDA:** a thinner cudarc-style facade (Vulkan's
-compute API is more ceremonial than CUDA's), and a `MemPool` equivalent.
+**Missing for full parity with CUDA:** a thinner cudarc-style facade (Vulkan
+targets the `ComputeDevice` surface instead).
 
 ### OpenGL
 
@@ -164,9 +169,9 @@ Status: **compute dispatch implemented; can't run live here.** Implements
 **Removed for scope:** the MPS-backed GEMM (workload-level, belongs above the
 driver line).
 
-**Missing for full parity with CUDA:** MTLHeap-based `MemPool` and a
-cudarc-shaped surface. (Live-GPU validation is now covered by the macOS CI job
-above.)
+**Missing for full parity with CUDA:** a cudarc-shaped surface (`MTLHeap`-backed
+`MemPool` now lives in `crates/ironaccelerator-metal/src/pool.rs`, and live-GPU
+validation is covered by the macOS CI job above).
 
 ### Level Zero
 
@@ -174,7 +179,9 @@ Status: **compute dispatch implemented; can't run live here.** Implements
 `ComputeDevice`. (Newly added since the last revision of this doc.)
 
 - `crates/ironaccelerator-levelzero/src/{drv,compute}.rs` — `ze_loader` probe,
-  device enumeration, and a `Context` implementing the trait. Consumes
+  device enumeration, `zeDeviceGetCommandQueueGroupProperties` COMPUTE
+  queue-group selection, USM `MemPool`, and a `Context` implementing the trait
+  (all FFI constants and struct layouts pinned against `ze_api.h`). Consumes
   OpenCL/SYCL-flavored (`Kernel`-model) SPIR-V — pointer args, not Vulkan's
   `GLCompute` model — so the two are not interchangeable.
 - `Kernel::set_group_size` + `Context::launch` take an explicit group size.
@@ -182,40 +189,43 @@ Status: **compute dispatch implemented; can't run live here.** Implements
   `IA_LEVELZERO_SHADER` SPIR-V binary are present; skips cleanly otherwise
   (every host without Intel compute, this CI included).
 
-**Missing for full parity with CUDA:** tighter capability probe (COMPUTE
-queue-group query), a `MemPool` equivalent, and live-GPU validation (needs an
-Intel Arc/Flex/PVC GPU or NPU).
+**Missing for full parity with CUDA:** live-GPU validation (needs an Intel
+Arc/Flex/PVC GPU or Meteor Lake NPU).
 
 ### ROCm
 
 Status: **driver substrate is real; can't run live here.** Does *not* implement
 `ComputeDevice` — it targets the full CUDA-shaped stack instead.
 
-- `crates/ironaccelerator-rocm/src/drv.rs` — `Device`, `Stream`, `Event`,
-  `DeviceBuf`, `Module`, `Function`, `launch_raw`. Same fast-path posture as
-  CUDA: `AtomicPtr<HipFns>` hot-path cache, per-handle cached `&'static HipFns`,
-  cold-error path, `#[inline]` on every wrapped op.
-- `crates/ironaccelerator-rocm/src/blas.rs` — hipBLASLt handle plumbing scaffold.
-- `crates/ironaccelerator-rocm-sys` — clean-room HIP FFI + dynamic loader
-  (`hip`, `hipblas`, `hipblaslt`, `hiprtc`, `rccl`), same `AtomicPtr<HipFns>`
-  hot-path cache.
+- `crates/ironaccelerator-rocm/src/drv.rs` — `Device`, `Stream` (with
+  `Priority`), `Event`, `DeviceBuf` / `DeviceView` / `DeviceViewMut`, `Module`,
+  `Function` (with typed tuple `LaunchArgs`), `launch_raw`. Same fast-path
+  posture as CUDA: `AtomicPtr<HipFns>` hot-path cache, per-handle cached
+  `&'static HipFns`, cold-error path, `#[inline]` on every wrapped op.
+- `crates/ironaccelerator-rocm/src/hip_compat.rs` — `cudarc_compat`-shaped
+  drop-in surface (`HipDevice` / `HipSlice` / `HipStream` / `HipStreamExt` /
+  `LaunchAsync` / `compile_hip` / `CodeObject`).
+- `crates/ironaccelerator-rocm/src/blas.rs` — race-free hipBLASLt + classic
+  hipBLAS handle caches, full `MatmulDesc` / `MatrixLayout` attribute setters,
+  multi-algorithm `heuristics`, and `matmul` / `sgemm` / `dgemm` / `gemm_ex`.
+- `crates/ironaccelerator-rocm/src/miopen.rs` — race-free MIOpen handle cache +
+  `TensorDesc`, `ConvolutionDesc`, `ActivationDesc`.
+- `crates/ironaccelerator-rocm-sys` — header-pinned ROCm FFI + dynamic loaders
+  (`hip`, `hipblas`, `hipblaslt`, `hiprtc`, `miopen`, `rccl`).
 
-**Depth landed (compiles clean, unit-tested where possible, † not yet
+**Depth landed (compiles clean, header-pinned & unit-tested, † not yet
 live-tested — no AMD GPU in CI):**
-- `iron_rocm_sys::hiprtc` — HIPRTC FFI, the NVRTC analogue. Output is a code
-  object `hipModuleLoadData` takes directly.
-- `ironaccelerator_rocm::kernel` — `get_or_compile` with an in-memory module
-  cache that is **race-free from the start** (double-checked insert), the same
-  property the CUDA cache had to be hardened to get.
-- `ironaccelerator_rocm::pool` — `MemPool` recycling allocator, the
-  shared-freelist tier (per-bucket `Mutex<Vec>` over `hipMallocAsync` /
-  `hipFreeAsync`). Bucket math is unit-tested.
+- `iron_rocm_sys::hiprtc` + `ironaccelerator_rocm::kernel` — HIPRTC compile
+  with a race-free in-memory module cache and persistent on-disk code-object
+  cache (`IRON_ROCM_CO_CACHE`).
+- `ironaccelerator_rocm::pool` — full three-tier `MemPool` recycling allocator
+  (lock-free per-thread front cache via `ThreadLocal<UnsafeCell>` → shared
+  `parking_lot::Mutex` back cache → `hipMallocAsync`). Bucket math and
+  front-cache LIFO/capacity logic are unit-tested.
 
 **Still missing for full parity with CUDA:**
-- `cudarc_compat`-shaped surface (`HipDevice`/`HipSlice`/…).
-- The `MemPool` lock-free per-thread front cache (CUDA's ~70×, ~10 ns tier) —
-  needs the `thread_local` per-instance dep and AMD hardware to tune sizing.
-- On-disk kernel cache (the CUDA `kernel` module has one; ROCm is in-memory only).
+- **An AMD runner in CI** to execute `rocm_smoke` and tune bucket sizing on
+  real hardware.
 
 **Validation path is wired.** `crates/ironaccelerator-rocm/tests/rocm_smoke.rs`
 drives the whole depth path end-to-end — HIPRTC compile → module load → kernel
@@ -236,21 +246,22 @@ Status: **AOT graph substrate scaffold; no live device here.** Does not
 implement `ComputeDevice` (QNN is an ahead-of-time graph model, not a
 shader-dispatch one).
 
-- `crates/ironaccelerator-qnn/src/drv.rs` — `Backend`, `Device`, `Context`,
-  `Graph` with `new` / `from_binary` / `to_binary` / `finalize` and a
-  `libloading` probe for `QnnHtp.dll` / `libQnnHtp.so`. More than enumeration:
-  the binary-context cache path (serialize/deserialize a finalized context) is
-  the shape QNN consumers actually need.
-- `crates/ironaccelerator-qnn-sys` — partial FFI (`qnn`, `loader`); the full
-  `QnnApi`/`QnnContext`/`QnnGraph`/`QnnHtp` surface and tensor/graph builders
-  are still pending.
+- `crates/ironaccelerator-qnn/src/drv.rs` — `Backend`, `Device`, `Context`
+  (`new`, `new_without_device` for null-device providers such as QNN CPU,
+  `from_binary`, `to_binary`, `save_to_file`, `load_from_file`), `Graph`
+  (`new`, `retrieve`, `add_node_raw`, `finalize`, `execute_raw`), and
+  `OpConfigBuilder`, backed by `IRON_QNN_LIBDIR` / `libloading`.
+- `crates/ironaccelerator-qnn-sys` — header-pinned QNN v2.x FFI (44 table
+  slots, `QnnOpConfig` by-value ABI, `QNN_GET_ERROR_CODE` masking), validated
+  against Microsoft's Windows QNN 2.22.10 CPU provider and QAIRT 2.40.0 /
+  2.51.0 headers.
 
 Per the [no-Huawei / Chinese-vendor rule](../../README.md) and the scope rule,
 QNN stays at the driver-substrate layer — no graph optimizer, no quantization
 recipes.
 
-**Missing:** complete QNN SDK FFI, tensor/graph builders, HTP execution path,
-live-NPU tests (needs Qualcomm SDK 2.22+ and a Snapdragon device or emulator).
+**Missing:** live Hexagon HTP execution (needs a Snapdragon / Hexagon HDK
+device).
 
 ### WebGPU
 
@@ -267,14 +278,19 @@ Both stay at the probe/enumerate layer until there's a concrete consumer to
 drive the work — and both target AOT compiled artifacts (PJRT plugin, NEFF), so
 neither fits the `ComputeDevice` shader-dispatch model.
 
-- **TPU** — `crates/ironaccelerator-tpu/src/drv.rs`: probes the Cloud TPU VM /
-  GKE PJRT plugin paths and reads topology from `TPU_ACCELERATOR_TYPE` /
-  `TPU_NUM_DEVICES` / `TPU_CHIPS_PER_HOST`. Needs a TPU VM to go further.
-- **Neuron** — `crates/ironaccelerator-neuron/src/drv.rs`: `libnrt` loader
-  (`nrt_init`, core count, version, generation detection) plus `runtime::Model`
-  NEFF load/execute over `nrt_load` / `nrt_execute` with TensorSet I/O. The FFI
-  is real, but it has no tests and has never run on hardware. Needs a trn/inf
-  instance.
+- **TPU** — `crates/ironaccelerator-tpu/src/{drv,pjrt}.rs`: probes
+  `IRON_PJRT_PLUGIN` and standard Cloud TPU VM / GKE PJRT plugin paths, reads
+  `TPU_*` topology for lightweight enumeration, and binds OpenXLA's `PJRT_Api`
+  C-API table (`Client`, `devices`, `compile` for StableHLO/HLO, `Buffer`,
+  `LoadedExecutable::execute`, plus `stablehlo_add_one_f32` and
+  `tests/pjrt_roundtrip.rs`), pinned by `tests/header_values.rs`. Needs a TPU
+  VM or PJRT plugin for live execution.
+- **Neuron** — `crates/ironaccelerator-neuron/src/{drv,runtime}.rs`: `libnrt`
+  loader (`nrt_init`, core count, `NrtVersion`, generation detection) plus
+  `runtime::Model` NEFF load/execute over `nrt_load` / `nrt_execute` with
+  `TensorSet` I/O, ABI-verified against AWS Neuron runtime 2.9.64.0 and
+  2.20.22.0 packages and documented for Trn2 FP8 in `docs/backends/neuron.md`.
+  Needs a trn/inf instance for live execution.
 
 ### FPGA (XRT)
 

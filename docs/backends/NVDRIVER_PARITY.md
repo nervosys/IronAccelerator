@@ -18,8 +18,8 @@ driver reports it unsupported on the test machine (Windows 11, 2× RTX 3090 Ti)
 |---|---|---|
 | CUDA driver API, cuBLAS / cuBLASLt / cuDNN / cuFFT / cuRAND / cuSPARSE / cuSOLVER / NCCL / NVRTC, VMM, graphs, streams, events, multi-context | `drv`, `blas`, `cudnn`, `fft`, `rng`, `cusparse`, `cusolver`, `cutensor`, `nccl`, `kernel`, `advanced`, `graph` | ✓ |
 | PCIe / NVLink P2P | `peer::link_topology` (access, native atomics, perf rank via `cuDeviceGetP2PAttribute`), `peer::enable` / `disable`, NVML `p2p_status` per capability | ✓ (GeForce P2P is disabled by the stock driver) |
-| P2P readiness diagnostics (BAR1 vs framebuffer, driver P2P policy, PCIe / NUMA path, IOMMU mode, P2P registry keys) | `peer::readiness` → `P2pReport` with typed `P2pFinding`s: P2P blocked by the driver, BAR1 too small for persistent peer mappings (NCCL), pairs crossing the CPU (`NCCL_P2P_LEVEL=SYS`), translated-mode IOMMU (`iommu=pt`), active `NVreg_RegistryDwords` P2P keys. NVML topology via `NvmlDevice::topology_common_ancestor`. Report only; changes nothing. | ✓ (topology, IOMMU and registry: platform — Linux only) |
-| Peer copy bandwidth | `peer::bandwidth` — timed `cuMemcpyPeerAsync`, unidirectional and bidirectional, reporting whether the copy went direct or was staged through host | ✓ (staged ~4.5 GB/s on the test machine) |
+| P2P readiness diagnostics (BAR1 vs framebuffer, driver P2P policy, PCIe / NUMA path, IOMMU mode, P2P registry keys) | `peer::readiness` → `P2pReport` with typed `P2pFinding`s: P2P blocked by the driver, BAR1 too small for persistent peer mappings (NCCL), pairs crossing the CPU (`NCCL_P2P_LEVEL=SYS`), translated-mode IOMMU (`iommu=pt`), active `NVreg_RegistryDwords` P2P keys. NVML topology via `NvmlDevice::topology_common_ancestor`. Report only; changes nothing. | Validated for blocked peer access and BAR1 on Windows and WSL2. Native Linux topology, IOMMU and registry queries remain unverified. |
+| Peer copy bandwidth | `peer::bandwidth` — timed `cuMemcpyPeerAsync`, unidirectional and bidirectional, reporting whether the copy went direct or was staged through host | Validated for host-staged copies. Direct copies remain unverified. |
 | GPUDirect RDMA / `nvidia-peermem` | `interop`: exportable VMM allocations with `gpu_direct_rdma_capable`, pointer attributes + `SYNC_MEMOPS`, `flush_gpu_direct_rdma_writes`, RDMA device-attribute probe | ✓ (platform) |
 | `dma-buf` / P2PDMA export | `interop::dma_buf_fd` (`cuMemGetHandleForAddressRange`) | ✓ (platform: Linux only) |
 | CUDA IPC, multi-process | `interop`: IPC memory and event handles; POSIX-fd / Win32 NT / fabric shareable handles with import / retain | ✓ |
@@ -37,6 +37,20 @@ driver reports it unsupported on the test machine (Windows 11, 2× RTX 3090 Ti)
 IronAccelerator goes beyond `nvdriver`'s scope in being cross-vendor (ROCm,
 Vulkan, D3D12, Metal, Level Zero, OpenGL, …) behind one `ComputeDevice` trait,
 and in running on Windows.
+
+## Peer diagnostics validation
+
+All six `peer_diag` tests ran on Debian WSL2 with two RTX 3090 Ti GPUs. CUDA
+reported peer access unavailable in both directions. Each GPU reported
+256 MiB of BAR1. Host-staged bandwidth measured 3.92 GB/s from GPU 0 to GPU 1
+and 5.14 GB/s in reverse. NVML returned `Not Supported` for topology, and
+the guest exposed no IOMMU groups. A native Linux host with a peer-capable
+GPU pair is still needed for direct copies and live topology, IOMMU and
+registry validation.
+
+```sh
+cargo test --locked -p ironaccelerator-cuda --test peer_diag -- --nocapture
+```
 
 ## Out of scope: kernel-driver work
 
