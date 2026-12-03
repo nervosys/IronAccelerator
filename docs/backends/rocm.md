@@ -14,7 +14,7 @@ Two layers, from different installers:
 | Layer | Libraries | Comes with |
 | --- | --- | --- |
 | HIP runtime | `libamdhip64.so` / `amdhip64_6.dll` | Linux: ROCm. Windows: the AMD display driver (Adrenalin / PRO), in `System32` |
-| Compiler + libraries | HIPRTC (`libhiprtc.so` / `hiprtc*.dll`), hipBLAS, hipBLASLt, MIOpen, RCCL | Linux: ROCm. Windows: the HIP SDK |
+| Compiler + libraries | HIPRTC (`libhiprtc.so` / `hiprtc*.dll`), hipBLAS, hipBLASLt, MIOpen; RCCL (Linux) | Linux: ROCm. Windows: the HIP SDK |
 
 So on Windows, any AMD GPU with a current driver — including integrated
 Radeon graphics — runs the device, memory, stream, event and `MemPool`
