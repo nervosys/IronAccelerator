@@ -209,9 +209,11 @@ static FNS: OnceLock<LoaderResult<HipFns>> = OnceLock::new();
 fn load_lib() -> LoaderResult<Library> {
     try_load(&[
         "libamdhip64.so",
+        "libamdhip64.so.7",
         "libamdhip64.so.6",
         "libamdhip64.so.5",
         "amdhip64.dll",
+        "amdhip64_7.dll",
         "amdhip64_6.dll",
     ])
 }

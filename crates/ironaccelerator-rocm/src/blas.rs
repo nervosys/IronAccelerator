@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Arc;
 
+pub use blas_sys::HIPBLAS_GEMM_DEFAULT;
 pub use sys::{
     HipblasComputeType as ComputeType, HipblasDataType as DType, HipblasLtEpilogue as Epilogue,
     HipblasLtOrder as Order, HipblasOp as Op, HipblasPointerMode as PointerMode,
@@ -147,15 +148,19 @@ impl Blas {
         }
     }
 
-    /// Queries the hipBLAS library version via `hipblasGetVersion`.
+    /// Queries the hipBLAS library version via `hipblasGetVersion`, as
+    /// `major * 10000 + minor * 100 + patch`.
+    ///
+    /// Returns [`Error::Unsupported`] on hipBLAS 3.2 (ROCm 7.2) and earlier,
+    /// which do not export `hipblasGetVersion`.
     pub fn version(&self) -> Result<i32> {
         let f = blas_fns()?;
+        let get = f.hipblasGetVersion.ok_or(Error::Unsupported(
+            "hipblasGetVersion: not exported by this hipBLAS (added after 3.2)",
+        ))?;
         let mut v = 0;
         unsafe {
-            check(
-                "hipblasGetVersion",
-                (f.hipblasGetVersion)(self.handle, &mut v),
-            )?;
+            check("hipblasGetVersion", get(self.handle, &mut v))?;
         }
         Ok(v)
     }
@@ -250,7 +255,9 @@ impl Blas {
         )
     }
 
-    /// Mixed-precision GEMM via `hipblasGemmEx`.
+    /// Mixed-precision GEMM via `hipblasGemmEx`. `alpha` and `beta` are host
+    /// scalars of the compute type's width (`f32` for `ComputeType::F32`);
+    /// pass [`HIPBLAS_GEMM_DEFAULT`] as `algo`.
     ///
     /// # Safety
     /// All operand pointers, dtypes, and host scalar slices (`alpha`, `beta`)
@@ -273,7 +280,7 @@ impl Blas {
         c: HipDeviceptr,
         c_type: DType,
         ldc: i32,
-        compute_type: DType,
+        compute_type: ComputeType,
         algo: u32,
     ) -> Result<()> {
         let f = blas_fns()?;

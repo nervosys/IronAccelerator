@@ -76,11 +76,13 @@ pub struct HiprtcFns {
 fn candidates() -> &'static [&'static str] {
     &[
         "libhiprtc.so",
+        "libhiprtc.so.7",
         "libhiprtc.so.6",
         "libhiprtc.so.5",
         // Windows ships HIPRTC as a version-stamped DLL; the bare name is a
         // common install-time symlink/copy.
         "hiprtc.dll",
+        "hiprtc0702.dll",
         "hiprtc0605.dll",
         "hiprtc0604.dll",
     ]

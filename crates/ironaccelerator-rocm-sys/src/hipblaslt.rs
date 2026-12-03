@@ -31,28 +31,7 @@ unsafe impl Sync for HipblasLtMatrixLayout {}
 unsafe impl Send for HipblasLtMatmulPreference {}
 unsafe impl Sync for HipblasLtMatmulPreference {}
 
-pub use crate::hipblas::{HipblasDataType, HipblasOp, HipblasStatus};
-
-/// `hipblasComputeType_t` (`hipblas-common.h`).
-#[repr(u32)]
-#[derive(Copy, Clone, Debug)]
-pub enum HipblasComputeType {
-    F16 = 0,
-    F16Pedantic = 1,
-    F32 = 2,
-    F32Pedantic = 3,
-    F32FastF16 = 4,
-    F32FastBF16 = 5,
-    F32FastTF32 = 6,
-    F64 = 7,
-    F64Pedantic = 8,
-    I32 = 9,
-    I32Pedantic = 10,
-    F32Fast8fFnuz = 100,
-    F32Fast8bfFnuz = 101,
-    F32Fast8f8bfFnuz = 102,
-    F32Fast8bf8fFnuz = 103,
-}
+pub use crate::hipblas::{HipblasComputeType, HipblasDataType, HipblasOp, HipblasStatus};
 
 #[repr(u32)]
 #[derive(Copy, Clone, Debug)]
@@ -218,8 +197,14 @@ pub struct HipblasLtFns {
     ) -> HipblasStatus,
 }
 
-static LIB: LazyLock<LoaderResult<Library>> =
-    LazyLock::new(|| try_load(&["libhipblaslt.so", "libhipblaslt.so.0", "hipblaslt.dll"]));
+static LIB: LazyLock<LoaderResult<Library>> = LazyLock::new(|| {
+    try_load(&[
+        "libhipblaslt.so",
+        "libhipblaslt.so.1",
+        "libhipblaslt.so.0",
+        "hipblaslt.dll",
+    ])
+});
 static FNS: OnceLock<LoaderResult<HipblasLtFns>> = OnceLock::new();
 
 fn load_fns(lib: &Library) -> LoaderResult<HipblasLtFns> {

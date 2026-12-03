@@ -36,18 +36,23 @@ impl std::error::Error for LoadError {}
 /// Opens `candidates` in this order, returning the first that loads:
 ///
 /// 1. each name in `IRON_ROCM_LIBDIR`, if set;
-/// 2. each name through the system loader search (`PATH` /
-///    `LD_LIBRARY_PATH` / `ld.so.cache`; on Windows also `System32`, where
-///    the AMD display driver installs `amdhip64_*.dll`);
-/// 3. each name in the HIP SDK / ROCm install directories named by
+/// 2. each name in the HIP SDK / ROCm install directories named by
 ///    `HIP_PATH` and `ROCM_PATH` (`bin/`, `lib/`), which their installers
 ///    record but do not always add to the loader path;
-/// 4. the newest version-stamped file in those directories matching a
+/// 3. the newest version-stamped file in those directories matching a
 ///    version-stamped candidate (`hiprtc0605.dll` also finds
-///    `hiprtc0607.dll`), so a newer SDK than the names listed still loads.
+///    `hiprtc0702.dll`, `amdhip64_6.dll` finds `amdhip64_7.dll`), so a newer
+///    SDK than the names listed still loads;
+/// 4. each name through the system loader search (`PATH` /
+///    `LD_LIBRARY_PATH` / `ld.so.cache`; on Windows also `System32`, where
+///    the AMD display driver installs `amdhip64_*.dll`).
 ///
-/// The system search comes before the SDK directories so the HIP runtime
-/// is taken from the display driver it belongs to when both exist.
+/// A configured install comes before the system search so every ROCm
+/// library, the HIP runtime included, is taken from the same install. The
+/// HIP SDK's hipBLAS, rocBLAS and MIOpen link against the SDK's own
+/// `amdhip64_*.dll`; with the display driver's (older) runtime loaded
+/// instead, the process holds two HIP runtimes, and a stream or device
+/// pointer from one crashes the other.
 pub fn try_load(candidates: &[&str]) -> LoaderResult<Library> {
     let explicit = env_dir("IRON_ROCM_LIBDIR");
     let sdk = sdk_dirs();
@@ -59,13 +64,6 @@ pub fn try_load(candidates: &[&str]) -> LoaderResult<Library> {
             if let Some(lib) = try_path(dir.join(name), &mut tried, &mut last_err) {
                 return Ok(lib);
             }
-        }
-    }
-    for name in candidates {
-        tried.push((*name).to_string());
-        match unsafe { Library::new(*name) } {
-            Ok(lib) => return Ok(lib),
-            Err(e) => last_err = format!("{name}: {e}"),
         }
     }
     for dir in &sdk {
@@ -85,6 +83,13 @@ pub fn try_load(candidates: &[&str]) -> LoaderResult<Library> {
                     return Ok(lib);
                 }
             }
+        }
+    }
+    for name in candidates {
+        tried.push((*name).to_string());
+        match unsafe { Library::new(*name) } {
+            Ok(lib) => return Ok(lib),
+            Err(e) => last_err = format!("{name}: {e}"),
         }
     }
     Err(LoadError::LibraryNotFound {

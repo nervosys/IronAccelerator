@@ -6,6 +6,46 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-02
+
+Validated with the AMD HIP SDK 7.2 on a Radeon iGPU (gfx1036). Running the
+compiler and library paths on hardware for the first time found three bugs.
+
+### Fixed
+
+- **rocm-sys / rocm:** `hipblasGemmEx` took its compute type as
+  `hipDataType`; the C signature (hipBLAS 2.0+) is `hipblasComputeType_t`,
+  which is numbered differently. A request for fp32 compute (`R32F`, 0)
+  reached hipBLAS as `HIPBLAS_COMPUTE_16F`: fp32 GEMMs failed with
+  `HIPBLAS_STATUS_NOT_SUPPORTED`, and fp16 GEMMs ran with fp16
+  accumulation. `Blas::gemm_ex` now takes a `ComputeType`. (Changed shape;
+  the old signature could not request the intended compute type.)
+- **rocm-sys:** `hipblasGetVersion` was a required symbol, but hipBLAS 3.2
+  (ROCm 7.2) does not export it (it is newer), so hipBLAS failed to load
+  there and `Blas` was unusable. It is now optional
+  (`HipblasFns::hipblasGetVersion` is an `Option`); `Blas::version` returns
+  `Error::Unsupported` where it is missing.
+- **rocm-sys:** the loader now searches `HIP_PATH` / `ROCM_PATH` *before*
+  the system path. With the HIP SDK installed on Windows, the HIP runtime
+  was taken from the display driver (`amdhip64_6.dll`) while the SDK's
+  hipBLAS / rocBLAS loaded the SDK's `amdhip64_7.dll`; passing a stream from
+  one runtime to the other crashed in `hipblasSetStream`. Every ROCm library
+  now comes from the configured install; without one, the driver's runtime
+  is still used.
+
+### Added
+
+- **rocm:** `tests/rocm_blas.rs`, live hipBLAS `sgemm` / `dgemm` / `gemm_ex`
+  and hipBLASLt `matmul`, each compared with a CPU reference. hipBLAS passes
+  on the gfx1036 iGPU; hipBLASLt skips there (no kernels for that GPU).
+  `rocm_smoke` (HIPRTC compile and launch) also passes there, the first
+  hardware run of the HIPRTC path.
+- **rocm-sys:** ROCm 7 library names (`libamdhip64.so.7`, `amdhip64_7.dll`,
+  `libhiprtc.so.7`, `hiprtc0702.dll`, `libhipblas.so.3`,
+  `libhipblaslt.so.1`); `HipblasDataType::R32I`; `HIPBLAS_GEMM_DEFAULT`.
+  `HipblasComputeType` now lives in `hipblas` (re-exported from
+  `hipblaslt`), since both libraries use it.
+
 ## [3.2.1] - 2026-12-02
 
 ### Added

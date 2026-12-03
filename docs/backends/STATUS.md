@@ -1,7 +1,7 @@
 # Backend hardware support — honest status
 
 This doc tracks what each backend crate actually supplies, what's tested
-against a live device, and what's still scaffold, as of **3.2.1**. The CUDA
+against a live device, and what's still scaffold, as of **3.2.2**. The CUDA
 crate is the reference target; "parity with CUDA" below means matching the same
 driver-substrate surface shape (Device / Stream / Event / DeviceBuf / Module /
 Function / kernel compile / memcpy / library handles).
@@ -26,7 +26,7 @@ without the other:
 | **OpenGL**         | ✅ enumerate + compute | ✅              | n/a                    | ✅ GLSL (driver compiles)   | ✅ dispatch on WGL 4.3         | ❌                   | ❌                 |
 | **Metal**          | ✅ enumerate + compute | ✅              | ⏳ (MPS dropped as workload-level) | ❌ bring your own `.metallib` | ✅ `metal-live` on hosted CI  | ❌               | ✅ `MTLHeap` `MemPool` † |
 | **Level Zero**     | ✅ enumerate + compute + queue-group probe | ✅ | n/a          | ❌ bring your own SPIR-V    | ⏳ header-pinned; needs Intel GPU | ❌               | ✅ `MemPool` †     |
-| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS/Lt + MIOpen † | ✅ HIPRTC + disk cache †   | ✅ runtime path on a gfx1036 iGPU (`rocm_runtime`); ⏳ HIPRTC / libraries | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` |
+| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS (live); hipBLASLt + MIOpen † | ✅ HIPRTC + disk cache   | ✅ runtime, HIPRTC, hipBLAS on a gfx1036 iGPU; ⏳ hipBLASLt / MIOpen | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` |
 | **Qualcomm (QNN)** | ✅ AOT graph substrate (header-pinned) | ❌ (AOT model) | ✅ QNN v2 FFI (44 slots) | n/a (QNN graphs are AOT) | ⚠️ CPU provider validated; HTP needs device | ❌ | ❌ |
 | **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ `wasm-bindgen-test` harness | ❌                  | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
@@ -194,8 +194,8 @@ Arc/Flex/PVC GPU or Meteor Lake NPU).
 
 ### ROCm
 
-Status: **HIP runtime path validated on real AMD hardware; compiler and
-library paths not yet.** Does *not* implement
+Status: **HIP runtime, HIPRTC and hipBLAS validated on real AMD hardware;
+hipBLASLt and MIOpen not yet.** Does *not* implement
 `ComputeDevice` — it targets the full CUDA-shaped stack instead.
 
 - `crates/ironaccelerator-rocm/src/drv.rs` — `Device`, `Stream` (with
@@ -219,24 +219,24 @@ runtime from the display driver) by `tests/rocm_runtime.rs`: device
 enumeration and attribute queries (warp 32, arch 10.3, 2200 MHz, 64 KiB LDS —
 the 3.0.1 `HipDeviceAttribute` fix confirmed on hardware), `hipMemGetInfo`,
 allocation, H2D / D2H / D2D copies, memset, streams, timing events, and the
-`MemPool` round trip with block reuse.
+`MemPool` round trip with block reuse. With the HIP SDK 7.2 installed, also
+`tests/rocm_smoke.rs` (HIPRTC compile → module load → launch → cache
+identity) and `tests/rocm_blas.rs` (hipBLAS `sgemm`, `dgemm` and `gemm_ex`,
+each equal to a CPU reference).
 
 **Depth landed (compiles clean, header-pinned & unit-tested, † not yet
-live-tested — needs HIPRTC / the ROCm libraries, which ship with the HIP SDK,
-not the display driver):**
-- `iron_rocm_sys::hiprtc` + `ironaccelerator_rocm::kernel` — HIPRTC compile
-  with a race-free in-memory module cache and persistent on-disk code-object
-  cache (`IRON_ROCM_CO_CACHE`).
-- hipBLAS / hipBLASLt and MIOpen handle paths.
+live-tested):**
+- hipBLASLt `matmul` — `rocm_blas` covers it but skips on gfx1036, for which
+  hipBLASLt ships no kernels.
+- MIOpen handle and descriptor paths — the Windows HIP SDK has no MIOpen.
 
 `ironaccelerator_rocm::pool` — the three-tier `MemPool` (lock-free per-thread
 front cache → shared `parking_lot::Mutex` back cache → `hipMallocAsync`) — is
 live-validated above.
 
 **Still missing for full parity with CUDA:**
-- **HIPRTC on a live device** — install the HIP SDK on an AMD host (or
-  register an AMD runner) to execute `rocm_smoke`; and tune `MemPool` bucket
-  sizing on a discrete GPU.
+- **hipBLASLt and MIOpen on a live device** — an RDNA3+ or Instinct GPU
+  under Linux ROCm; and tune `MemPool` bucket sizing on a discrete GPU.
 
 **Validation path is wired.** `crates/ironaccelerator-rocm/tests/rocm_smoke.rs`
 drives the whole depth path end-to-end — HIPRTC compile → module load → kernel

@@ -3,7 +3,7 @@
 //! lives in [`crate::hipblaslt`].
 
 use crate::hip::HipStream;
-use crate::loader::{sym, try_load, LoadError, LoaderResult};
+use crate::loader::{sym, sym_opt, try_load, LoadError, LoaderResult};
 use libloading::Library;
 use std::ffi::{c_int, c_void};
 use std::sync::{LazyLock, OnceLock};
@@ -63,6 +63,7 @@ pub enum HipblasDataType {
     R64F = 1,
     R16BF = 14,
     R8I = 3,
+    R32I = 10,
     R8F_E4M3 = 28,
     R8F_E5M2 = 29,
     /// FP8 E4M3 "FNUZ" variant used natively by MI300 (gfx942).
@@ -71,13 +72,40 @@ pub enum HipblasDataType {
     R8F_E5M2_FNUZ = 1001,
 }
 
+/// `hipblasComputeType_t` (`hipblas-common.h`), shared by hipBLAS
+/// (`hipblasGemmEx`) and hipBLASLt. Numbered independently of
+/// [`HipblasDataType`]: `0` is `HIP_R_32F` there but `HIPBLAS_COMPUTE_16F` here.
+#[repr(u32)]
+#[derive(Copy, Clone, Debug)]
+pub enum HipblasComputeType {
+    F16 = 0,
+    F16Pedantic = 1,
+    F32 = 2,
+    F32Pedantic = 3,
+    F32FastF16 = 4,
+    F32FastBF16 = 5,
+    F32FastTF32 = 6,
+    F64 = 7,
+    F64Pedantic = 8,
+    I32 = 9,
+    I32Pedantic = 10,
+    F32Fast8fFnuz = 100,
+    F32Fast8bfFnuz = 101,
+    F32Fast8f8bfFnuz = 102,
+    F32Fast8bf8fFnuz = 103,
+}
+
+/// `HIPBLAS_GEMM_DEFAULT`, the only member of `hipblasGemmAlgo_t`.
+pub const HIPBLAS_GEMM_DEFAULT: u32 = 160;
+
 #[allow(clippy::type_complexity)]
 pub struct HipblasFns {
     pub hipblasCreate: unsafe extern "C" fn(*mut HipblasHandle) -> HipblasStatus,
     pub hipblasDestroy: unsafe extern "C" fn(HipblasHandle) -> HipblasStatus,
     pub hipblasSetStream: unsafe extern "C" fn(HipblasHandle, HipStream) -> HipblasStatus,
     pub hipblasGetStream: unsafe extern "C" fn(HipblasHandle, *mut HipStream) -> HipblasStatus,
-    pub hipblasGetVersion: unsafe extern "C" fn(HipblasHandle, *mut c_int) -> HipblasStatus,
+    /// Added after hipBLAS 3.2 (ROCm 7.2); `None` on releases without it.
+    pub hipblasGetVersion: Option<unsafe extern "C" fn(HipblasHandle, *mut c_int) -> HipblasStatus>,
 
     pub hipblasSgemm: unsafe extern "C" fn(
         HipblasHandle,
@@ -133,13 +161,19 @@ pub struct HipblasFns {
         *mut c_void,
         HipblasDataType,
         c_int,
-        HipblasDataType, // compute type
-        u32,             // algo
+        HipblasComputeType,
+        u32, // algo
     ) -> HipblasStatus,
 }
 
-static LIB: LazyLock<LoaderResult<Library>> =
-    LazyLock::new(|| try_load(&["libhipblas.so", "libhipblas.so.2", "hipblas.dll"]));
+static LIB: LazyLock<LoaderResult<Library>> = LazyLock::new(|| {
+    try_load(&[
+        "libhipblas.so",
+        "libhipblas.so.3",
+        "libhipblas.so.2",
+        "hipblas.dll",
+    ])
+});
 static FNS: OnceLock<LoaderResult<HipblasFns>> = OnceLock::new();
 
 fn load_fns(lib: &Library) -> LoaderResult<HipblasFns> {
@@ -154,7 +188,7 @@ fn load_fns(lib: &Library) -> LoaderResult<HipblasFns> {
             hipblasDestroy: g!(hipblasDestroy),
             hipblasSetStream: g!(hipblasSetStream),
             hipblasGetStream: g!(hipblasGetStream),
-            hipblasGetVersion: g!(hipblasGetVersion),
+            hipblasGetVersion: sym_opt(lib, "hipblasGetVersion"),
             hipblasSgemm: g!(hipblasSgemm),
             hipblasDgemm: g!(hipblasDgemm),
             hipblasGemmEx: g!(hipblasGemmEx),

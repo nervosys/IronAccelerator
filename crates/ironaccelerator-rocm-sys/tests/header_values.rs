@@ -102,6 +102,42 @@ fn hipblas_compute_types() {
     assert_eq!(C::F32Fast8fFnuz as u32, 100);
 }
 
+/// `hipblasGemmEx` takes `hipblasComputeType_t` for its compute type, not
+/// `hipDataType`. Before 3.2.2 it was bound as `hipDataType`, so `R32F` (0)
+/// arrived as `HIPBLAS_COMPUTE_16F` (0).
+#[test]
+fn hipblas_gemm_ex_signature() {
+    use iron_rocm_sys::hipblas::{HipblasComputeType, HipblasFns, HipblasHandle, HipblasOp};
+    use std::ffi::{c_int, c_void};
+    type GemmEx = unsafe extern "C" fn(
+        HipblasHandle,
+        HipblasOp,
+        HipblasOp,
+        c_int,
+        c_int,
+        c_int,
+        *const c_void,
+        *const c_void,
+        HipblasDataType,
+        c_int,
+        *const c_void,
+        HipblasDataType,
+        c_int,
+        *const c_void,
+        *mut c_void,
+        HipblasDataType,
+        c_int,
+        HipblasComputeType,
+        u32,
+    ) -> HipblasStatus;
+    fn field(f: &HipblasFns) -> GemmEx {
+        f.hipblasGemmEx
+    }
+    let _ = field;
+    assert_eq!(iron_rocm_sys::hipblas::HIPBLAS_GEMM_DEFAULT, 160);
+    assert_eq!(HipblasDataType::R32I as u32, 10);
+}
+
 #[test]
 fn hipblaslt_attributes() {
     assert_eq!(D::BiasPointer as u32, 3);

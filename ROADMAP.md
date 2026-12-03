@@ -100,9 +100,12 @@ The closest follower to CUDA, and the largest open gap in the workspace.
 - [x] **Run the runtime path.** `tests/rocm_runtime.rs` passes on an AMD
       Radeon iGPU (gfx1036) using only the display driver's HIP runtime:
       device queries, memory, copies, memset, streams, events, `MemPool`.
-- [ ] **Run the compiler and library paths.** HIPRTC (`rocm_smoke`),
-      hipBLAS / hipBLASLt and MIOpen need the HIP SDK or an AMD runner;
-      green there promotes the remaining `†` rows in `STATUS.md`.
+- [x] **Run the compiler and hipBLAS paths.** With the HIP SDK 7.2 on the
+      same iGPU: HIPRTC compile + launch (`rocm_smoke`) and hipBLAS
+      `sgemm` / `dgemm` / `gemm_ex` against a CPU reference (`rocm_blas`).
+- [ ] **Run hipBLASLt and MIOpen.** hipBLASLt has no kernels for gfx1036 and
+      the Windows HIP SDK has no MIOpen; both need a supported GPU (RDNA3+ or
+      Instinct) under Linux ROCm.
 - [x] Lock-free per-thread front cache for `MemPool` (CUDA's ~70× tier)
       + on-disk HIPRTC code-object cache.
 - [x] `hip_compat` surface mirroring `cudarc_compat`.
@@ -295,6 +298,14 @@ FlashAttention variants, Triton-style JIT, MLX kernels) belong to IronWorks.
 ---
 
 ## Shipped
+
+### 3.2.2 — 2026-12-02
+
+- HIPRTC and hipBLAS run on AMD hardware (HIP SDK 7.2, gfx1036 iGPU). That
+  run fixed `hipblasGemmEx`'s compute-type parameter, made
+  `hipblasGetVersion` optional so hipBLAS loads on ROCm 7.2, and made the
+  loader take every ROCm library, the HIP runtime included, from the
+  configured install.
 
 ### 3.2.1 — 2026-12-02
 
