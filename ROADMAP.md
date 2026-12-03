@@ -97,10 +97,12 @@ The closest follower to CUDA, and the largest open gap in the workspace.
       unit-tested.
 - [x] `rocm_smoke` end-to-end test, double-gated on a HIP device and
       `IRON_RUN_GPU_TESTS`, plus the `rocm` lane in `hardware.yml`.
-- [ ] **Run it.** Every ROCm device path is structurally mirrored from
-      the validated CUDA design but has never executed on an AMD GPU.
-      Registering an AMD runner is the whole remaining step, and it is
-      what promotes the `†` rows in `STATUS.md` to validated.
+- [x] **Run the runtime path.** `tests/rocm_runtime.rs` passes on an AMD
+      Radeon iGPU (gfx1036) using only the display driver's HIP runtime:
+      device queries, memory, copies, memset, streams, events, `MemPool`.
+- [ ] **Run the compiler and library paths.** HIPRTC (`rocm_smoke`),
+      hipBLAS / hipBLASLt and MIOpen need the HIP SDK or an AMD runner;
+      green there promotes the remaining `†` rows in `STATUS.md`.
 - [x] Lock-free per-thread front cache for `MemPool` (CUDA's ~70× tier)
       + on-disk HIPRTC code-object cache.
 - [x] `hip_compat` surface mirroring `cudarc_compat`.

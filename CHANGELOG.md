@@ -6,6 +6,21 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **rocm:** `tests/rocm_runtime.rs`, a live test of the compiler-free HIP
+  paths (device and attribute queries, `hipMemGetInfo`, allocation, H2D /
+  D2H / D2D copies, memset, streams, timing events, `MemPool` reuse). It
+  needs only the HIP runtime the AMD display driver installs, and passes on
+  a Radeon iGPU (gfx1036) — the first execution of the ROCm backend on AMD
+  hardware, and a hardware confirmation of the 3.0.1 `HipDeviceAttribute`
+  fix. Gated on a HIP device and `IRON_RUN_GPU_TESTS`.
+
+### Fixed
+
+- **rocm:** `tests/rocm_smoke.rs` skips when HIPRTC is not installed instead
+  of panicking; HIPRTC ships with the HIP SDK / ROCm, not the display driver.
+
 ## [3.2.0] - 2026-12-02
 
 ### Added

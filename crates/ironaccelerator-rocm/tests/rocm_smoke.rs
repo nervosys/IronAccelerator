@@ -9,7 +9,7 @@
 //!
 //! This is the test that turns the ROCm depth from "compiles clean" into
 //! "validated" the moment an AMD GPU is registered as a runner; until then it
-//! reports skipped, as it does on this Windows + NVIDIA host.
+//! reports skipped on hosts without an AMD GPU or without HIPRTC.
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -24,6 +24,13 @@ fn gpu_enabled() -> bool {
         && Device::count().unwrap_or(0) > 0
 }
 
+/// HIPRTC ships with the HIP SDK / ROCm, not with the display driver, so a
+/// machine can have a working HIP device and no compiler. The runtime-only
+/// paths are covered by `rocm_runtime.rs` there.
+fn hiprtc_available() -> bool {
+    iron_rocm_sys::hiprtc::is_available()
+}
+
 const SRC: &str = r#"
 extern "C" __global__ void double_kernel(float* data, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -36,6 +43,12 @@ fn hiprtc_compile_launch_and_pool_roundtrip() {
     if !gpu_enabled() {
         eprintln!(
             "SKIPPED hiprtc_compile_launch_and_pool_roundtrip: no HIP device or IRON_RUN_GPU_TESTS unset"
+        );
+        return;
+    }
+    if !hiprtc_available() {
+        eprintln!(
+            "SKIPPED hiprtc_compile_launch_and_pool_roundtrip: HIPRTC not installed (HIP SDK / ROCm)"
         );
         return;
     }

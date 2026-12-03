@@ -26,7 +26,7 @@ without the other:
 | **OpenGL**         | ✅ enumerate + compute | ✅              | n/a                    | ✅ GLSL (driver compiles)   | ✅ dispatch on WGL 4.3         | ❌                   | ❌                 |
 | **Metal**          | ✅ enumerate + compute | ✅              | ⏳ (MPS dropped as workload-level) | ❌ bring your own `.metallib` | ✅ `metal-live` on hosted CI  | ❌               | ✅ `MTLHeap` `MemPool` † |
 | **Level Zero**     | ✅ enumerate + compute + queue-group probe | ✅ | n/a          | ❌ bring your own SPIR-V    | ⏳ header-pinned; needs Intel GPU | ❌               | ✅ `MemPool` †     |
-| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS/Lt + MIOpen † | ✅ HIPRTC + disk cache †   | ❌ no AMD GPU on CI host     | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` † |
+| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS/Lt + MIOpen † | ✅ HIPRTC + disk cache †   | ✅ runtime path on a gfx1036 iGPU (`rocm_runtime`); ⏳ HIPRTC / libraries | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` |
 | **Qualcomm (QNN)** | ✅ AOT graph substrate (header-pinned) | ❌ (AOT model) | ✅ QNN v2 FFI (44 slots) | n/a (QNN graphs are AOT) | ⚠️ CPU provider validated; HTP needs device | ❌ | ❌ |
 | **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ `wasm-bindgen-test` harness | ❌                  | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
@@ -194,7 +194,8 @@ Arc/Flex/PVC GPU or Meteor Lake NPU).
 
 ### ROCm
 
-Status: **driver substrate is real; can't run live here.** Does *not* implement
+Status: **HIP runtime path validated on real AMD hardware; compiler and
+library paths not yet.** Does *not* implement
 `ComputeDevice` — it targets the full CUDA-shaped stack instead.
 
 - `crates/ironaccelerator-rocm/src/drv.rs` — `Device`, `Stream` (with
@@ -213,27 +214,38 @@ Status: **driver substrate is real; can't run live here.** Does *not* implement
 - `crates/ironaccelerator-rocm-sys` — header-pinned ROCm FFI + dynamic loaders
   (`hip`, `hipblas`, `hipblaslt`, `hiprtc`, `miopen`, `rccl`).
 
+**Live-validated** on an AMD Radeon iGPU (gfx1036, RDNA2, Windows 11, HIP
+runtime from the display driver) by `tests/rocm_runtime.rs`: device
+enumeration and attribute queries (warp 32, arch 10.3, 2200 MHz, 64 KiB LDS —
+the 3.0.1 `HipDeviceAttribute` fix confirmed on hardware), `hipMemGetInfo`,
+allocation, H2D / D2H / D2D copies, memset, streams, timing events, and the
+`MemPool` round trip with block reuse.
+
 **Depth landed (compiles clean, header-pinned & unit-tested, † not yet
-live-tested — no AMD GPU in CI):**
+live-tested — needs HIPRTC / the ROCm libraries, which ship with the HIP SDK,
+not the display driver):**
 - `iron_rocm_sys::hiprtc` + `ironaccelerator_rocm::kernel` — HIPRTC compile
   with a race-free in-memory module cache and persistent on-disk code-object
   cache (`IRON_ROCM_CO_CACHE`).
-- `ironaccelerator_rocm::pool` — full three-tier `MemPool` recycling allocator
-  (lock-free per-thread front cache via `ThreadLocal<UnsafeCell>` → shared
-  `parking_lot::Mutex` back cache → `hipMallocAsync`). Bucket math and
-  front-cache LIFO/capacity logic are unit-tested.
+- hipBLAS / hipBLASLt and MIOpen handle paths.
+
+`ironaccelerator_rocm::pool` — the three-tier `MemPool` (lock-free per-thread
+front cache → shared `parking_lot::Mutex` back cache → `hipMallocAsync`) — is
+live-validated above.
 
 **Still missing for full parity with CUDA:**
-- **An AMD runner in CI** to execute `rocm_smoke` and tune bucket sizing on
-  real hardware.
+- **HIPRTC on a live device** — install the HIP SDK on an AMD host (or
+  register an AMD runner) to execute `rocm_smoke`; and tune `MemPool` bucket
+  sizing on a discrete GPU.
 
 **Validation path is wired.** `crates/ironaccelerator-rocm/tests/rocm_smoke.rs`
 drives the whole depth path end-to-end — HIPRTC compile → module load → kernel
 launch → `MemPool` round-trip → cache-identity check — skipping cleanly when no
 HIP device is present. The `hardware.yml` workflow's `rocm` lane runs it on a
 self-hosted AMD runner (see [`CI-HARDWARE.md`](CI-HARDWARE.md)). Green there is
-what promotes the `†` rows above to validated. Until an AMD runner is
-registered, the test reports skipped, as it does on this Windows + NVIDIA host.
+what promotes the `†` rows above to validated. It skips when no HIP device is
+present, and also when HIPRTC is not installed; `rocm_runtime.rs` covers the
+compiler-free paths on such hosts.
 
 This is the backend closest to a second production target: the driver substrate
 is present, runtime compile and a recycling allocator now exist in code with an
