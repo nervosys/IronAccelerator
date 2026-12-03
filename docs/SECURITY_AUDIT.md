@@ -54,7 +54,7 @@ database (1,226 advisories loaded) was re-run for this 2.2.0 audit over
 
 | Advisory          | Crate          | Class        | Disposition                                                                                                                   |
 | ----------------- | -------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| RUSTSEC-2024-0436 | `paste 1.0.15` | Unmaintained | Accepted. Transitive and **dev-only** (`criterion` benchmark harness → `paste`); not in the shipped graph of any crate. `paste` is a build-time proc-macro with no runtime or code-execution risk. |
+| RUSTSEC-2024-0436 | `paste 1.0.15` | Unmaintained | Accepted. Transitive via `metal 0.32` → `paste`, so it is in the shipped graph of `ironaccelerator-metal` (Apple targets only). `paste` is a build-time proc-macro: it emits code at compile time and is absent from the binary, so there is no runtime exposure. |
 
 No yanked crates in `Cargo.lock`. No advisories of severity `low` or higher.
 

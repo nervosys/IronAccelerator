@@ -48,7 +48,7 @@ Honest current state. **CUDA is the only backend that's production-ready today.*
 | Backend    | Vendor / API                       | Driver wrappers | Runtime kernel compile | cudarc-shaped compat | `MemPool` equivalent | Live-GPU tests | Min SDK / runtime               |
 | ---------- | ---------------------------------- | --------------- | ---------------------- | -------------------- | -------------------- | -------------- | ------------------------------- |
 | **CUDA**   | NVIDIA                             | ✅ full          | ✅ NVRTC + disk cache  | ✅ `cudarc_compat`   | ✅ `MemPool` (~70× cudarc) | ✅ 52+ tests | CUDA 12.5+ driver (13.x tested) |
-| ROCm       | AMD                                | ✅ HIP + MIOpen + hipBLAS/Lt † | ✅ HIPRTC + disk cache † | ✅ `hip_compat` † | ✅ 3-tier `MemPool` † | ❌ no AMD GPU on CI host | ROCm 6.2+                |
+| ROCm       | AMD                                | ✅ HIP + hipBLAS; hipBLASLt + MIOpen † | ✅ HIPRTC + disk cache | ✅ `hip_compat` | ✅ 3-tier `MemPool` | ✅ runtime, HIPRTC, hipBLAS, `hip_compat` on a Radeon iGPU | ROCm 6.2+ / HIP SDK (7.2 tested) |
 | Metal      | Apple                              | ✅ enumerate + compute | ❌ bring your own metallib | ❌            | ✅ `MTLHeap` `MemPool` † | ✅ live on GitHub macOS CI | macOS 14+ / iOS 17+ |
 | Vulkan     | cross-vendor GPU compute           | ✅ enumerate + compute | ❌ bring your own SPIR-V | ❌              | ✅ `MemPool`         | ✅ dispatch + pool on 3 devices | Vulkan 1.3 ICD          |
 | QNN        | Qualcomm Hexagon NPU               | ✅ AOT graph + binary cache | n/a (QNN is AOT)       | ❌                   | ❌                   | ⚠️ CPU provider; HTP needs device | QNN SDK 2.22+              |
@@ -66,7 +66,7 @@ Legend:
 - ⏳ noted in code, work pending
 - ❌ not present
 - n/a not meaningful for this backend (e.g. Metal Shading Language compile happens offline by design)
-- † implemented in code and unit-tested for what a GPU-less host can check, but **not yet live-tested** — this workspace has no AMD GPU, so the ROCm HIPRTC compile path and the `MemPool` device path compile clean and mirror the validated CUDA design without having run on real hardware.
+- † implemented in code and unit-tested for what a host without the target hardware can check, but **not yet live-tested**. For ROCm: hipBLASLt ships no kernels for the gfx1036 iGPU it was tested on (it needs RDNA3+ or Instinct), and MIOpen needs ROCm on Linux.
 
 Every backend is loaded via `libloading` at first use — the workspace builds on any host, with or without the vendor SDK. Missing runtimes surface as typed `NotAvailable` errors, not link failures.
 
@@ -160,13 +160,14 @@ IronAccelerator gives the same surface area, faster, and lets you drop down to `
 
 ```shell
 crates/
+  ironaccelerator/            # facade: re-exports the backends + a device-survey Runtime
   ironaccelerator-core/       # cross-backend types: Error, BackendKind, dtype, …
   ironaccelerator-cuda-sys/   # clean-room CUDA 13.2 FFI + dynamic loader
   ironaccelerator-cuda/       # safe CUDA wrappers + cudarc_compat drop-in surface
-  ironaccelerator-rocm-sys/   # ROCm/HIP FFI scaffold
-  ironaccelerator-rocm/       # ROCm safe wrappers
+  ironaccelerator-rocm-sys/   # clean-room HIP / HIPRTC / hipBLAS(Lt) / MIOpen FFI + loader
+  ironaccelerator-rocm/       # ROCm safe wrappers + hip_compat drop-in surface
   ironaccelerator-metal/      # Apple Metal compute (ComputeDevice)
-  ironaccelerator-qnn-sys/    # Qualcomm Hexagon NPU FFI scaffold
+  ironaccelerator-qnn-sys/    # Qualcomm QNN v2 FFI (header-pinned)
   ironaccelerator-qnn/        # Qualcomm Hexagon NPU wrappers
   ironaccelerator-vulkan/     # cross-vendor Vulkan compute
   ironaccelerator-opengl/     # legacy GL 4.3+ compute fallback
@@ -367,7 +368,7 @@ cargo build --release
 cargo build --release -p ironaccelerator-cuda
 ```
 
-If the driver lives somewhere non-standard, set `IRON_CUDA_LIBDIR` to prepend a search path before the platform default.
+If the driver lives somewhere non-standard, set `IRON_CUDA_LIBDIR` to prepend a search path before the platform default. ROCm looks in `IRON_ROCM_LIBDIR`, then the `HIP_PATH` / `ROCM_PATH` install, then the system path, so every HIP library comes from one install (details in [`docs/backends/rocm.md`](docs/backends/rocm.md)).
 
 ## Roadmap
 
@@ -379,23 +380,31 @@ Driver-substrate work only — kernels, planners, and workload abstractions belo
       [IronWorks](https://github.com/nervosys/ironworks). `Backend` is now a
       discovery-only trait and the facade `Runtime` is a device survey.
 - [x] `cuMemPool` direct wrappers + default-pool retention (`Device::open` sets `ReleaseThreshold = u64::MAX` on the default pool — retains memory across free/alloc, matching PyTorch/cudarc behaviour) and explicit pools via `drv::AsyncMemPool` + `DeviceBuf::alloc_from_pool`.
-- [ ] Optional Rust-side small-buffer free list to skip `cuMemFreeAsync` round-trips at very high alloc churn.
+- [x] Rust-side small-buffer free list: the CUDA `MemPool` (thread-local front
+      cache → shared back cache → `cuMemFreeAsync`), ~70× cudarc on alloc/free.
 - [x] Unified `ComputeDevice` trait (`ironaccelerator-core`) implemented across
       Vulkan, D3D12, OpenGL, Metal, and Level Zero — one submission surface,
       backend-native bytecode, no translation layer.
 - [x] Metal compute bindings via the `metal` crate (`objc2`). The MPS-backed
       GEMM was removed as workload-level — that belongs above the driver line.
-- [x] ROCm depth toward CUDA parity: HIPRTC runtime compile (`iron_rocm_sys::hiprtc`),
-      a race-free HIP module cache (`ironaccelerator_rocm::kernel`), and a
-      `MemPool` recycling allocator (`ironaccelerator_rocm::pool`, shared-freelist
-      tier). All compile clean and are unit-tested for what a GPU-less host can
-      check; **live validation and the lock-free front-cache tier need an AMD GPU
-      in CI.** Remaining: a `hip_compat` (cudarc-shaped) surface.
+- [x] ROCm depth toward CUDA parity: HIPRTC runtime compile with a disk cache,
+      a race-free module cache, the three-tier `MemPool`, hipBLAS / hipBLASLt /
+      MIOpen handle plumbing, and the `hip_compat` (cudarc-shaped) surface. The
+      runtime, HIPRTC, hipBLAS and `hip_compat` paths pass live on a Radeon iGPU
+      (gfx1036) with the HIP SDK 7.2.
 - [x] FPGA backend (`ironaccelerator-fpga`) — AMD/Xilinx via XRT, at
       probe/enumerate maturity (FPGA kernels are AOT bitstreams, so there is no
       runtime-compile path to build).
-- [ ] QNN SDK FFI + safe wrappers.
-- [ ] Level Zero / oneAPI tighter capability probe (COMPUTE queue-group query).
+- [x] QNN v2 FFI + safe wrappers (`Backend` / `Context` / `Graph`), validated
+      against the QNN CPU provider.
+- [x] Level Zero COMPUTE queue-group probe.
+- [ ] Run hipBLASLt and MIOpen on hardware (RDNA3+ or Instinct, under Linux
+      ROCm).
+- [ ] Live runs on the remaining targets: Intel GPU / Meteor Lake NPU (Level
+      Zero), a Hexagon HTP device (QNN), TPU, Trainium / Inferentia, and an
+      Alveo / Versal card.
+
+The full per-backend list is in [`ROADMAP.md`](ROADMAP.md).
 
 ## Security
 
@@ -405,8 +414,9 @@ Driver-substrate work only — kernels, planners, and workload abstractions belo
 - **Dependency scanning.** `cargo audit` (RustSec advisory DB) runs on every
   push and PR, and again in the `cargo audit` CI job. Current state: **no
   vulnerability advisories**; the one open item is `paste` (RUSTSEC-2024-0436,
-  *unmaintained*), which is a dev-only build dependency of the benchmark harness
-  and absent from every crate's shipped graph.
+  *unmaintained*), a compile-time proc-macro that reaches
+  `ironaccelerator-metal` (Apple targets only) through the `metal` crate. It
+  generates code at build time and runs nothing at runtime.
 - **Audited `unsafe` surface.** The `unsafe` in the tree is FFI-call boundaries
   and pointer handling against vendor driver allocators — hand-written
   `extern "C"` vtables and RAII wrappers — with `from_raw` enum coercions
