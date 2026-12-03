@@ -31,7 +31,7 @@ without the other:
 | **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ✅ binding tests in headless Chrome (CI) | ❌        | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
 | **AWS Neuron**     | ✅ `libnrt` probe + NEFF load/execute † | ❌ | n/a             | n/a (NEFF is AOT)           | ❌ ABI-verified; needs trn/inf | ❌                 | ❌                 |
-| **Core ML**        | ✅ device list (CPU / GPU / Neural Engine + cores) + `.mlmodelc` compile / load / predict | ❌ (AOT model) | n/a | n/a (models are AOT) | ⏳ wired into macOS CI; ANE needs an Apple device | ❌ | ❌ |
+| **Core ML**        | ✅ device list (CPU / GPU / Neural Engine + cores) + `.mlmodelc` compile / load / predict | ❌ (AOT model) | n/a | n/a (models are AOT) | ✅ CPU + GPU on the macOS CI runner; ANE needs an Apple device | ❌ | ❌ |
 | **NNAPI**          | ✅ device list + raw model / compile / execute (header-pinned) | ❌ (AOT graph) | n/a | n/a (NNAPI compiles graphs) | ✅ Android 16 emulator; NPU needs a phone | ❌ | ❌ |
 | **FPGA**           | ⚠️ XRT `xclProbe`      | ❌ (AOT bitstream) | n/a                 | n/a (bitstream is AOT)      | ❌ needs XRT + card            | ❌                   | ❌                 |
 
@@ -311,8 +311,8 @@ neither fits the `ComputeDevice` shader-dispatch model.
 
 ### Core ML (Apple Neural Engine)
 
-Status: **device list and model execution implemented; live run wired into
-macOS CI.** Does not implement `ComputeDevice` (Core ML runs AOT models).
+Status: **device list and model execution run on GitHub's macOS runner
+(CPU and GPU); Neural Engine not yet run.** Does not implement `ComputeDevice` (Core ML runs AOT models).
 
 - `crates/ironaccelerator-coreml/src/{model,imp,backend}.rs` — the compute
   devices Core ML can use (`+[MLModel availableComputeDevices]`, macOS 14 /
@@ -326,8 +326,10 @@ macOS CI.** Does not implement `ComputeDevice` (Core ML runs AOT models).
   longer carry `CapabilityFlags::ANE`, which they claimed before 3.3.0
   without probing for it.
 - `tests/coreml_live.rs` runs in the `metal-live` CI job against a model CI
-  builds with coremltools. Whether GitHub's VM exposes a Neural Engine is up
-  to the VM; ANE placement needs an iPhone, iPad or bare-metal Mac.
+  builds with coremltools (`y = x + x`). On GitHub's macOS VM, Core ML
+  reports a GPU and a CPU and no Neural Engine; the model compiles, loads
+  and returns the right values under all four `ComputeUnits` sets. ANE
+  placement needs an iPhone, iPad or bare-metal Mac.
 
 See [`coreml.md`](coreml.md).
 
@@ -403,7 +405,7 @@ submission trait; Vulkan, D3D12, OpenGL and Metal have run it on real
 hardware. ROCm has the full driver substrate, `hip_compat` and the three-tier
 `MemPool`, live on an AMD iGPU except hipBLASLt and MIOpen. QNN is an
 AOT-graph substrate validated on its CPU provider; NNAPI runs on the Android
-emulator; Core ML is wired into macOS CI; WebGPU is browser-bound; TPU and
+emulator; Core ML runs on the macOS CI runner's CPU and GPU; WebGPU is browser-bound; TPU and
 Neuron have untested execute paths. Every backend loads its vendor runtime via
 `libloading` at first use, so the workspace builds on any host and surfaces
 missing runtimes as typed `NotAvailable` errors rather than link failures.

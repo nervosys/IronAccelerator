@@ -59,7 +59,7 @@ Honest current state. **CUDA is the only backend that's production-ready today.*
 | Level Zero | Intel GPU (Arc / Flex / PVC) + NPU | ✅ compute + queue probe | ❌ bring your own SPIR-V | ❌          | ✅ `MemPool` †       | ⏳ header-pinned; needs Intel GPU | `ze_loader` from Intel compute |
 | AWS Neuron | Trainium / Inferentia              | ✅ probe + NEFF load/execute † | n/a (NEFF AOT)         | ❌                   | ❌                   | ❌ ABI-verified; needs trn/inf | `libnrt` (Neuron SDK 2.x)  |
 | FPGA       | AMD/Xilinx Alveo / Versal          | ⚠️ XRT probe     | n/a (AOT bitstream)    | ❌                   | ❌                   | ❌ needs XRT + card | `libxrt_core` (XRT 2.x)         |
-| Core ML    | Apple Neural Engine (+ CPU / GPU)  | ✅ device list + `.mlmodelc` load / predict | n/a (AOT model) | ❌          | ❌                   | ⏳ wired into macOS CI; ANE needs an Apple device | macOS 14+ / iOS 17+ |
+| Core ML    | Apple Neural Engine (+ CPU / GPU)  | ✅ device list + `.mlmodelc` load / predict | n/a (AOT model) | ❌          | ❌                   | ✅ CPU + GPU on the macOS CI runner; ANE needs an Apple device | macOS 14+ / iOS 17+ |
 | NNAPI      | Android NPUs / DSPs (Samsung Exynos, Google Tensor, Qualcomm) | ✅ device list + raw model / compile / execute | n/a (NNAPI compiles graphs) | ❌ | ❌ | ✅ Android 16 emulator; NPU needs a phone | Android 10+ (API 29) |
 
 Legend:

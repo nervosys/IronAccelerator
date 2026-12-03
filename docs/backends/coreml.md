@@ -48,8 +48,8 @@ from one thread at a time. Load one per thread.
 | --- | --- | --- |
 | Unit tests (enum values vs the Core ML headers, stride handling, input validation, descriptors) | any host | Pass |
 | `cargo clippy --target aarch64-apple-darwin` / `aarch64-apple-ios` | any host | Clean; every Objective-C call is a generated binding, so this checks selectors and types |
-| `tests/coreml_live.rs` — device list vs `Backend`, then compile → load → predict `y = x + x` on all four compute-unit sets | macOS 14+ | Wired into the `metal-live` CI job on GitHub's macOS runner; the model is built there with coremltools |
+| `tests/coreml_live.rs` — device list vs `Backend`, then compile → load → predict `y = x + x` on all four compute-unit sets | macOS 14+ | Passes in the `metal-live` CI job on GitHub's macOS runner (model built there with coremltools): devices GPU + CPU, `y` correct under `CpuOnly`, `CpuAndGpu`, `CpuAndNeuralEngine` and `All` |
 
-GitHub's macOS runners are virtual machines; whether they expose the Neural
-Engine is up to the VM. An iPhone, iPad or bare-metal Mac is needed to
-confirm ANE placement.
+GitHub's macOS runner is a virtual machine and exposes no Neural Engine, so
+`CpuAndNeuralEngine` and `All` fall back to the CPU and GPU there. An iPhone,
+iPad or bare-metal Mac is needed to confirm ANE placement.

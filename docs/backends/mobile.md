@@ -56,6 +56,6 @@ c_char`, so it did not compile for Jetson or Grace hosts until 3.3.0.
 | Path | Where | Result |
 | --- | --- | --- |
 | NNAPI device list + `ADD` graph | Android 16 emulator (x86_64) | Pass |
-| Core ML device list + model compile / load / predict | GitHub macOS runner (VM) | Wired into CI |
+| Core ML device list + model compile / load / predict | GitHub macOS runner (VM; GPU + CPU, no Neural Engine) | Pass |
 | Vulkan / Metal compute on a phone GPU | — | Not yet run; needs a device |
 | Neural Engine / Exynos NPU placement | — | Not yet run; needs a device |

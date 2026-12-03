@@ -20,7 +20,8 @@ through the existing Vulkan and OpenGL backends.
   runs compiled `.mlmodelc` models: `compile_model`, `Model::load` with a
   `ComputeUnits` set, `inputs` / `outputs`, and `predict` over row-major
   multi-array bytes. Bound through `objc2-core-ml`. `tests/coreml_live.rs`
-  runs in the macOS CI job against a model built there with coremltools.
+  passes in the macOS CI job (GPU and CPU; the VM has no Neural Engine)
+  against a model built there with coremltools.
 - **nnapi (new crate):** `ironaccelerator-nnapi`. Loads
   `libneuralnetworks.so` (Android 10+), lists NNAPI devices (name, version,
   type, feature level), and wraps the raw `Model` / `Compilation` /
