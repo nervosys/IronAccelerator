@@ -6,6 +6,16 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **rocm:** `tests/rocm_compat.rs`, a live test of the `hip_compat` surface:
+  `HipDevice` queries against `result::device`, `compile_hip` →
+  `HipModule::load`, typed-tuple `LaunchAsync` with scalars, `&`/`&mut`
+  buffers and sub-slice views, and cross-stream `record_event` / `join` /
+  `wait`. Passes on a Radeon iGPU (gfx1036) with the HIP SDK 7.2; it covers
+  the typed `LaunchArgs` marshalling that `rocm_smoke` (`launch_raw`) does
+  not.
+
 ## [3.2.2] - 2026-12-02
 
 Validated with the AMD HIP SDK 7.2 on a Radeon iGPU (gfx1036). Running the

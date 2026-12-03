@@ -70,6 +70,7 @@ from that directory too (HIPRTC loads `hiprtc-builtins*.dll` and
 | `tests/rocm_runtime.rs` — device and attribute queries, memory, copies, memset, streams, events, `MemPool` | HIP runtime | Passes on a Radeon iGPU (gfx1036, Windows 11, driver HIP runtime) |
 | `tests/rocm_smoke.rs` — HIPRTC compile, module load, launch, cache identity | HIP runtime + HIPRTC | Passes on the same iGPU with the HIP SDK 7.2 |
 | `tests/rocm_blas.rs` — hipBLAS `sgemm`, `dgemm`, `gemm_ex`; hipBLASLt `matmul`, each against a CPU reference | HIP SDK / ROCm | hipBLAS passes on the same iGPU with the HIP SDK 7.2; hipBLASLt skips there (no gfx1036 kernels) |
+| `tests/rocm_compat.rs` — `hip_compat`: device queries, `compile_hip`, module load, typed launches with buffers / views / scalars, cross-stream `join` | HIP runtime + HIPRTC | Passes on the same iGPU with the HIP SDK 7.2 |
 | MIOpen | ROCm (Linux) | Header-pinned; not yet run on hardware |
 
 The live tests are gated on a HIP device and `IRON_RUN_GPU_TESTS=1`, and

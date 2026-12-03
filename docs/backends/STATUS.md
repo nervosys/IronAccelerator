@@ -26,7 +26,7 @@ without the other:
 | **OpenGL**         | ✅ enumerate + compute | ✅              | n/a                    | ✅ GLSL (driver compiles)   | ✅ dispatch on WGL 4.3         | ❌                   | ❌                 |
 | **Metal**          | ✅ enumerate + compute | ✅              | ⏳ (MPS dropped as workload-level) | ❌ bring your own `.metallib` | ✅ `metal-live` on hosted CI  | ❌               | ✅ `MTLHeap` `MemPool` † |
 | **Level Zero**     | ✅ enumerate + compute + queue-group probe | ✅ | n/a          | ❌ bring your own SPIR-V    | ⏳ header-pinned; needs Intel GPU | ❌               | ✅ `MemPool` †     |
-| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS (live); hipBLASLt + MIOpen † | ✅ HIPRTC + disk cache   | ✅ runtime, HIPRTC, hipBLAS on a gfx1036 iGPU; ⏳ hipBLASLt / MIOpen | ✅ `hip_compat` †    | ✅ 3-tier `MemPool` |
+| **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS (live); hipBLASLt + MIOpen † | ✅ HIPRTC + disk cache   | ✅ runtime, HIPRTC, hipBLAS on a gfx1036 iGPU; ⏳ hipBLASLt / MIOpen | ✅ `hip_compat`      | ✅ 3-tier `MemPool` |
 | **Qualcomm (QNN)** | ✅ AOT graph substrate (header-pinned) | ❌ (AOT model) | ✅ QNN v2 FFI (44 slots) | n/a (QNN graphs are AOT) | ⚠️ CPU provider validated; HTP needs device | ❌ | ❌ |
 | **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ `wasm-bindgen-test` harness | ❌                  | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
@@ -221,8 +221,10 @@ the 3.0.1 `HipDeviceAttribute` fix confirmed on hardware), `hipMemGetInfo`,
 allocation, H2D / D2H / D2D copies, memset, streams, timing events, and the
 `MemPool` round trip with block reuse. With the HIP SDK 7.2 installed, also
 `tests/rocm_smoke.rs` (HIPRTC compile → module load → launch → cache
-identity) and `tests/rocm_blas.rs` (hipBLAS `sgemm`, `dgemm` and `gemm_ex`,
-each equal to a CPU reference).
+identity), `tests/rocm_blas.rs` (hipBLAS `sgemm`, `dgemm` and `gemm_ex`,
+each equal to a CPU reference) and `tests/rocm_compat.rs` (the `hip_compat`
+surface: `compile_hip`, module load, typed-tuple launches with buffers,
+views and scalars, cross-stream `join`).
 
 **Depth landed (compiles clean, header-pinned & unit-tested, † not yet
 live-tested):**
