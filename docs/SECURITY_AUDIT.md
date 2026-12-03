@@ -153,6 +153,7 @@ directly, so no traversal):
 | ---------------------------- | -------------------------- | ------------------------------------------------ |
 | `IRON_CUDA_LIBDIR`           | `ironaccelerator-cuda-sys` | Extra search dir for `nvcuda.dll` / `libcuda.so` |
 | `IRON_ROCM_LIBDIR`           | `ironaccelerator-rocm-sys` | Same, for the AMD HIP runtime                    |
+| `HIP_PATH` / `ROCM_PATH`     | `ironaccelerator-rocm-sys` | SDK `bin/` + `lib/` searched after the system path |
 | `IRON_CUDA_INCLUDE`          | `ironaccelerator-cuda`     | Extra `-I` paths handed to NVRTC                 |
 | `CUDA_PATH` / `CUDA_HOME`    | `ironaccelerator-cuda`     | Toolkit `include/` discovery for NVRTC           |
 | `IRON_CUDA_PTX_CACHE`        | `ironaccelerator-cuda`     | Disable disk cache (`0` / `off` / `false`)       |

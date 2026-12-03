@@ -20,6 +20,16 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 - **rocm:** `tests/rocm_smoke.rs` skips when HIPRTC is not installed instead
   of panicking; HIPRTC ships with the HIP SDK / ROCm, not the display driver.
+- **rocm-sys:** the loader now finds a HIP SDK / ROCm install that is not on
+  the loader path: after `IRON_ROCM_LIBDIR` and the system search it tries
+  `bin/` and `lib/` under `HIP_PATH` and `ROCM_PATH`, then the newest
+  version-stamped DLL there (`hiprtc0605.dll` also finds `hiprtc0607.dll`).
+  On Windows, libraries opened by path now resolve their dependencies from
+  their own directory (`LOAD_WITH_ALTERED_SEARCH_PATH`); HIPRTC loaded through
+  `IRON_ROCM_LIBDIR` previously could not find `hiprtc-builtins*.dll`.
+- **docs:** `docs/backends/rocm.md` no longer says ROCm is Linux-only — the AMD
+  Windows driver ships the HIP runtime — and documents library discovery and
+  live-test status.
 
 ## [3.2.0] - 2026-12-02
 
