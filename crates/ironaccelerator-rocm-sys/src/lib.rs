@@ -1,4 +1,4 @@
-//! ROCm 6.x FFI + dynamic loader — mirror of `iron_cuda_sys` for AMD GPUs.
+//! ROCm 6.x / 7.x FFI + dynamic loader — mirror of `iron_cuda_sys` for AMD GPUs.
 //!
 //! Every library is dynamically loaded on first use. Nothing is linked at
 //! build time, so the workspace compiles on any machine with or without

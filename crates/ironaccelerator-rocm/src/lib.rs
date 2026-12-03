@@ -1,7 +1,7 @@
 //! # `ironaccelerator-rocm`
 //!
-//! ROCm / HIP backend. Targets the ROCm 6.x API surface and the AMD
-//! datacenter accelerator stack:
+//! ROCm / HIP backend. Targets the ROCm 6.x / 7.x API surface (Linux ROCm or
+//! the Windows HIP SDK) and the AMD datacenter accelerator stack:
 //!
 //! - **HIP** driver + runtime (analogous to CUDA driver/runtime)
 //! - **hipBLAS / hipBLASLt** — dense matmul, FP8 on CDNA3+
