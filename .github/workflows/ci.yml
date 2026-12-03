@@ -110,6 +110,9 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-linux-android,aarch64-unknown-linux-gnu
           components: clippy
+      # rust-toolchain.toml pins the toolchain, so the action's `targets:`
+      # land on `stable`, not the toolchain cargo runs. Add them to that one.
+      - run: rustup target add aarch64-apple-ios aarch64-linux-android aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
       - name: iOS (Metal, Core ML, Vulkan via MoltenVK)
         run: |
