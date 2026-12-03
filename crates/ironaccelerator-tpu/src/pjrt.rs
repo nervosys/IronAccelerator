@@ -849,7 +849,7 @@ unsafe fn check_pjrt(api: *const PjrtApi, op: &'static str, err: *mut PjrtError)
             get_msg(&mut args);
             if !args.message.is_null() && args.message_size > 0 {
                 let bytes =
-                    core::slice::from_raw_parts(args.message as *const u8, args.message_size);
+                    core::slice::from_raw_parts(args.message.cast::<u8>(), args.message_size);
                 message = String::from_utf8_lossy(bytes).into_owned();
             }
         }
@@ -992,7 +992,7 @@ impl Client {
                 return Ok(String::new());
             }
             let bytes = core::slice::from_raw_parts(
-                args.platform_name as *const u8,
+                args.platform_name.cast::<u8>(),
                 args.platform_name_size,
             );
             Ok(String::from_utf8_lossy(bytes).into_owned())
@@ -1078,7 +1078,7 @@ impl Client {
                 String::new()
             } else {
                 let bytes = core::slice::from_raw_parts(
-                    kind_args.device_kind as *const u8,
+                    kind_args.device_kind.cast::<u8>(),
                     kind_args.device_kind_size,
                 );
                 String::from_utf8_lossy(bytes).into_owned()

@@ -45,6 +45,10 @@ impl Runtime {
         ironaccelerator_neuron::register(&mut registry);
         #[cfg(feature = "fpga")]
         ironaccelerator_fpga::register(&mut registry);
+        #[cfg(feature = "coreml")]
+        ironaccelerator_coreml::register(&mut registry);
+        #[cfg(feature = "nnapi")]
+        ironaccelerator_nnapi::register(&mut registry);
 
         Self { registry }
     }

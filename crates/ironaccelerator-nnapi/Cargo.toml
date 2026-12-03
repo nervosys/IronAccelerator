@@ -1,0 +1,21 @@
+[package]
+name = "ironaccelerator-nnapi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Android NNAPI backend for IronAccelerator — enumerates on-device NPUs / DSPs (Samsung Exynos, Google Tensor, Qualcomm) and drives the raw model / compile / execute API via libneuralnetworks.so."
+keywords = ["nnapi", "android", "npu", "exynos", "accelerator"]
+categories = ["api-bindings", "hardware-support"]
+documentation = "https://docs.rs/ironaccelerator-nnapi"
+
+[dependencies]
+ironaccelerator-core = { workspace = true }
+once_cell  = { workspace = true }
+libloading = { workspace = true }
+
+[features]
+default = []

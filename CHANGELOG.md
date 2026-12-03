@@ -6,8 +6,40 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-03
+
+Mobile SoCs: the Apple Neural Engine through Core ML, Android NPUs (Samsung
+Exynos, Google Tensor, Qualcomm) through NNAPI, and Arm / Samsung mobile GPUs
+through the existing Vulkan and OpenGL backends.
+
 ### Added
 
+- **coreml (new crate):** `ironaccelerator-coreml`. Lists the compute
+  devices Core ML can use — CPU, GPU and Neural Engine with its core count
+  (`+[MLModel availableComputeDevices]`, macOS 14 / iOS 17) — and loads and
+  runs compiled `.mlmodelc` models: `compile_model`, `Model::load` with a
+  `ComputeUnits` set, `inputs` / `outputs`, and `predict` over row-major
+  multi-array bytes. Bound through `objc2-core-ml`. `tests/coreml_live.rs`
+  runs in the macOS CI job against a model built there with coremltools.
+- **nnapi (new crate):** `ironaccelerator-nnapi`. Loads
+  `libneuralnetworks.so` (Android 10+), lists NNAPI devices (name, version,
+  type, feature level), and wraps the raw `Model` / `Compilation` /
+  `Execution` API, including compilation for explicit devices and
+  `getSupportedOperationsForDevices`. Every constant and the operand-type
+  layout are pinned to NDK r27c. `tests/nnapi_live.rs` passes on the Android
+  16 emulator. `IRON_NNAPI_LIBDIR` adds a search directory.
+- **core:** `Vendor::Arm` and `Vendor::Samsung`; `BackendKind::CoreMl` and
+  `BackendKind::Nnapi`. All four enums were already `#[non_exhaustive]`.
+- **vulkan / opengl:** Arm (`0x13B5`, `ARM`) and Samsung (`0x144D`,
+  `Samsung Electronics …`) map to their vendors; mobile GPU vendors are
+  `ComputeTier::Mobile` under OpenGL.
+- **facade:** `coreml` and `nnapi` features (in `all`, not in the default
+  set).
+- **ci:** a `mobile` job runs `clippy -D warnings` for `aarch64-apple-ios`,
+  `aarch64-linux-android` and the whole workspace on
+  `aarch64-unknown-linux-gnu`.
+- **docs:** `docs/backends/coreml.md`, `nnapi.md`, and `mobile.md` (which
+  backend reaches each SoC's GPU and NPU, and what has run).
 - **rocm:** `tests/rocm_compat.rs`, a live test of the `hip_compat` surface:
   `HipDevice` queries against `result::device`, `compile_hip` →
   `HipModule::load`, typed-tuple `LaunchAsync` with scalars, `&`/`&mut`
@@ -16,6 +48,24 @@ All notable changes to **IronAccelerator** are documented here. Format follows
   the typed `LaunchArgs` marshalling that `rocm_smoke` (`launch_raw`) does
   not.
 
+### Fixed
+
+- **cuda:** did not compile for aarch64 Linux (Jetson, Grace) or Android.
+  `Device::name` and the NVRTC log / PTX reads passed `*mut i8` where the
+  driver takes `*mut c_char`, which is unsigned on those targets. They now
+  cast to `c_char`. The `c_char` → `u8` conversions in the CUDA, ROCm,
+  Level Zero, Vulkan and TPU crates no longer trip clippy on those targets.
+- **metal:** descriptors claimed `CapabilityFlags::ANE` on every Apple GPU
+  without probing for a Neural Engine, which is not a Metal device anyway.
+  The flag is gone from Metal; Core ML reports the Neural Engine.
+- **opengl:** "Imagination Technologies" (and any vendor string containing
+  "ati") was identified as AMD. AMD and ATI now match whole words only.
+- **docs:** the README and security audit said nothing links a
+  closed-source artifact at build time and nothing runs at build time. On
+  Apple targets the Metal and Core ML backends link the OS frameworks, and
+  dependencies (`serde_derive`, `objc2`) run build-time code; both
+  documents now say so.
+
 ### Changed
 
 - **ci:** the `wasm32` job now runs the WebGPU binding tests in headless
@@ -23,6 +73,12 @@ All notable changes to **IronAccelerator** are documented here. Format follows
   the image's chromedriver) instead of only compiling them. They cover the
   host-binding surface; `navigator.gpu` negotiation stays with the host by
   design.
+- **rocm-sys:** the crates.io description and crate docs say ROCm 6.x /
+  7.x (the loaders and pins have covered ROCm 7 and the Windows HIP SDK 7.2
+  since 3.2.2).
+- **docs:** the README's ROCm row and roadmap section reflect the hardware
+  runs; `paste` (RUSTSEC-2024-0436) is documented as reaching
+  `ironaccelerator-metal` through `metal`, not as dev-only.
 
 ## [3.2.2] - 2026-12-02
 

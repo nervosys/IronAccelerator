@@ -85,8 +85,8 @@ bitflags! {
         const HVX            = 1 << 48;     // Hexagon Vector eXtensions
         /// Hexagon Matrix eXtensions.
         const HMX            = 1 << 49;     // Hexagon Matrix eXtensions
-        /// Apple Neural Engine bridge.
-        const ANE            = 1 << 50;     // Apple Neural Engine bridge
+        /// Apple Neural Engine, as reported by Core ML's device list.
+        const ANE            = 1 << 50;     // Apple Neural Engine
     }
 }
 

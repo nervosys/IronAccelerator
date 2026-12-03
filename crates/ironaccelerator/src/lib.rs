@@ -26,6 +26,8 @@
 //! | `ironaccelerator-tpu`       | Google TPU via PJRT plugin (probe/enumerate)               |
 //! | `ironaccelerator-neuron`    | AWS Trainium/Inferentia via libnrt (probe + NEFF load/exec) |
 //! | `ironaccelerator-fpga`      | AMD/Xilinx FPGA via XRT (probe/enumerate)                  |
+//! | `ironaccelerator-coreml`    | Apple Neural Engine / CPU / GPU via Core ML (probe + `.mlmodelc` load/run) |
+//! | `ironaccelerator-nnapi`     | Android NPUs / DSPs via NNAPI (probe + raw model/compile/execute) |
 //!
 //! ## Native vs browser
 //!
@@ -34,6 +36,18 @@
 //! Metal on Apple, D3D12 on Windows, OpenGL as the legacy fallback.
 //! `ironaccelerator-webgpu` is the browser path only — on native it reaches
 //! nothing the others do not, so it does not try.
+//!
+//! ## Mobile SoCs
+//!
+//! | SoC | GPU | NPU |
+//! |-----|-----|-----|
+//! | Apple A / M series (iOS, macOS) | `metal` | `coreml` (Neural Engine) |
+//! | Samsung Exynos (Android) | `vulkan` (Xclipse, Mali) | `nnapi` |
+//! | Qualcomm Snapdragon (Android, Windows on Arm) | `vulkan` (Adreno) | `qnn` (Hexagon) or `nnapi` |
+//! | Google Tensor (Android) | `vulkan` | `nnapi` (Tensor TPU) |
+//!
+//! Every backend in that table compiles for `aarch64-apple-ios` or
+//! `aarch64-linux-android`; CI checks both.
 //!
 //! ## One compute surface across backends
 //!
@@ -81,6 +95,8 @@
 #![warn(missing_docs)]
 pub use ironaccelerator_core as core;
 
+#[cfg(feature = "coreml")]
+pub use ironaccelerator_coreml as coreml;
 #[cfg(feature = "cuda")]
 pub use ironaccelerator_cuda as cuda;
 #[cfg(feature = "dx12")]
@@ -93,6 +109,8 @@ pub use ironaccelerator_levelzero as levelzero;
 pub use ironaccelerator_metal as metal;
 #[cfg(feature = "neuron")]
 pub use ironaccelerator_neuron as neuron;
+#[cfg(feature = "nnapi")]
+pub use ironaccelerator_nnapi as nnapi;
 #[cfg(feature = "opengl")]
 pub use ironaccelerator_opengl as opengl;
 #[cfg(feature = "qnn")]

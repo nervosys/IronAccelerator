@@ -1,0 +1,33 @@
+[package]
+name = "ironaccelerator-coreml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Apple Core ML backend for IronAccelerator — enumerates the CPU, GPU and Apple Neural Engine, and loads and runs compiled .mlmodelc artifacts."
+keywords = ["coreml", "neural-engine", "apple", "npu", "ios"]
+categories = ["api-bindings", "hardware-support"]
+documentation = "https://docs.rs/ironaccelerator-coreml"
+
+[dependencies]
+ironaccelerator-core = { workspace = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSArray", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue", "NSSet", "NSEnumerator", "NSObject",
+] }
+objc2-core-ml = { version = "0.3", default-features = false, features = [
+    "std", "block2",
+    "MLModel", "MLModel_MLComputeDevice", "MLModel_MLModelCompilation", "MLModelConfiguration",
+    "MLComputeDeviceProtocol", "MLCPUComputeDevice", "MLGPUComputeDevice", "MLNeuralEngineComputeDevice",
+    "MLModelDescription", "MLFeatureDescription", "MLFeatureType", "MLMultiArrayConstraint",
+    "MLMultiArray", "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider",
+] }
+
+[features]
+default = []

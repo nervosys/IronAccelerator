@@ -42,11 +42,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            features: "cuda,rocm,vulkan,opengl,webgpu,levelzero,tpu,neuron,fpga"
+            features: "cuda,rocm,vulkan,opengl,webgpu,levelzero,tpu,neuron,fpga,nnapi"
           - os: windows-latest
             features: "cuda,vulkan,opengl,dx12,webgpu,levelzero"
           - os: macos-latest
-            features: "metal,webgpu,opengl"
+            features: "metal,coreml,webgpu,opengl"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -71,6 +71,56 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p ironaccelerator-metal --test dispatch -- --nocapture
       - run: cargo test -p ironaccelerator --test runtime_smoke -- --nocapture
+      # Core ML: build a one-op model (y = x + x) with coremltools, then
+      # compile, load and run it on every compute-unit set. The device list
+      # reflects the runner VM; a Neural Engine is reported only if the VM
+      # exposes one.
+      # coremltools ships compiled wheels per Python version; pin one it
+      # supports rather than whatever the image's python3 is.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build a Core ML test model
+        run: |
+          python -m venv "$RUNNER_TEMP/ct"
+          "$RUNNER_TEMP/ct/bin/pip" install --quiet coremltools
+          "$RUNNER_TEMP/ct/bin/python" - <<'EOF'
+          import os, coremltools as ct
+          from coremltools.converters.mil import Builder as mb
+          @mb.program(input_specs=[mb.TensorSpec(shape=(4,))])
+          def prog(x):
+              return mb.add(x=x, y=x, name="y")
+          m = ct.convert(prog, convert_to="mlprogram",
+                         minimum_deployment_target=ct.target.macOS14)
+          m.save(os.path.join(os.environ["RUNNER_TEMP"], "double.mlpackage"))
+          EOF
+      - name: coreml live tests
+        run: IRON_COREML_TEST_MODEL="$RUNNER_TEMP/double.mlpackage" cargo test -p ironaccelerator-coreml --test coreml_live -- --nocapture
+
+  # Mobile and aarch64 targets. Clippy only, no tests: hosted runners have
+  # no iOS or Android hardware. aarch64 Linux is here because `c_char` is unsigned on
+  # it (and on Android), which once broke the CUDA crate for Jetson and
+  # Grace hosts without any x86 job noticing.
+  mobile:
+    name: mobile / iOS + Android + aarch64 Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-linux-android,aarch64-unknown-linux-gnu
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: iOS (Metal, Core ML, Vulkan via MoltenVK)
+        run: |
+          cargo clippy --target aarch64-apple-ios --all-targets --no-deps -p ironaccelerator-core -p ironaccelerator-metal -p ironaccelerator-coreml -p ironaccelerator-vulkan -- -D warnings
+          cargo clippy --target aarch64-apple-ios --all-targets --no-deps -p ironaccelerator --no-default-features --features metal,coreml,vulkan -- -D warnings
+      - name: Android (Vulkan, OpenGL, QNN, NNAPI)
+        run: |
+          cargo clippy --target aarch64-linux-android --all-targets --no-deps -p ironaccelerator-core -p ironaccelerator-vulkan -p ironaccelerator-opengl -p ironaccelerator-qnn -p ironaccelerator-nnapi -- -D warnings
+          cargo clippy --target aarch64-linux-android --all-targets --no-deps -p ironaccelerator --no-default-features --features vulkan,opengl,qnn,nnapi -- -D warnings
+      - name: aarch64 Linux (whole workspace)
+        run: cargo clippy --target aarch64-unknown-linux-gnu --workspace --all-targets --no-deps -- -D warnings
 
   # `ironaccelerator-core` declares `#![cfg_attr(not(feature = "std"), no_std)]`.
   # Nothing else in CI builds that configuration, so without this job the

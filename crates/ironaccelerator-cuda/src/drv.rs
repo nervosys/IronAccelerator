@@ -309,16 +309,16 @@ impl Device {
 
     /// Device name. Wraps `cuDeviceGetName`.
     pub fn name(&self) -> Result<String> {
-        let mut buf = vec![0i8; 256];
+        // `.cast()`, not `as *mut i8`: `c_char` is unsigned on aarch64 Linux.
+        let mut buf = vec![0u8; 256];
         unsafe {
             check(
                 "cuDeviceGetName",
-                (self.drv.cuDeviceGetName)(buf.as_mut_ptr(), buf.len() as i32, self.device),
+                (self.drv.cuDeviceGetName)(buf.as_mut_ptr().cast(), buf.len() as i32, self.device),
             )?;
         }
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        let bytes: Vec<u8> = buf[..end].iter().map(|&b| b as u8).collect();
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(String::from_utf8_lossy(&buf[..end]).into_owned())
     }
 
     /// Query one device attribute. Wraps `cuDeviceGetAttribute`.
@@ -431,7 +431,10 @@ impl Device {
             )?;
         }
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        let bytes: Vec<u8> = buf[..end].iter().map(|&b| b as u8).collect();
+        let bytes: Vec<u8> = buf[..end]
+            .iter()
+            .map(|&b| u8::from_ne_bytes(b.to_ne_bytes()))
+            .collect();
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 

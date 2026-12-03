@@ -45,6 +45,13 @@ pub enum BackendKind {
     /// Runtime (`libxrt_core`). Enumeration/probe only — FPGA kernels are
     /// pre-synthesised bitstreams, so there is no runtime-compile path.
     Fpga,
+    /// Apple Core ML — the only public route to the Apple Neural Engine;
+    /// also reaches the CPU and GPU. Runs compiled `.mlmodelc` artifacts.
+    CoreMl,
+    /// Android Neural Networks API (`libneuralnetworks.so`) — the NDK's
+    /// vendor-neutral route to on-device NPUs / DSPs (Samsung Exynos NPU,
+    /// Google Tensor TPU, Qualcomm Hexagon, …).
+    Nnapi,
 }
 
 impl BackendKind {
@@ -63,6 +70,8 @@ impl BackendKind {
         BackendKind::LevelZero,
         BackendKind::Neuron,
         BackendKind::Fpga,
+        BackendKind::CoreMl,
+        BackendKind::Nnapi,
     ];
 
     /// Stable lowercase identifier for the backend (e.g. `cuda`, `level-zero`).
@@ -81,6 +90,8 @@ impl BackendKind {
             BackendKind::LevelZero => "level-zero",
             BackendKind::Neuron => "neuron",
             BackendKind::Fpga => "fpga",
+            BackendKind::CoreMl => "coreml",
+            BackendKind::Nnapi => "nnapi",
         }
     }
 }

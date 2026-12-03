@@ -2,7 +2,7 @@
   <img src="media/banner.png" alt="IronAccelerator" width="100%">
 </p>
 
-A high-performance, **low-level hardware-agnostic** Rust interface over NVIDIA, AMD, Apple, Qualcomm, Intel, Google, and AWS accelerators plus the platform and cross-vendor APIs (Vulkan / Direct3D 12 / OpenGL / WebGPU). **Agent-first**: predictable shapes, terse APIs that an LLM can reason about without docs, errors that name the operation that failed.
+A high-performance, **low-level hardware-agnostic** Rust interface over NVIDIA, AMD, Apple, Qualcomm, Samsung, Intel, Google, and AWS accelerators — datacenter GPUs down to phone NPUs — plus the platform and cross-vendor APIs (Vulkan / Direct3D 12 / OpenGL / WebGPU / Core ML / NNAPI). **Agent-first**: predictable shapes, terse APIs that an LLM can reason about without docs, errors that name the operation that failed.
 
 > **Scope.** IronAccelerator is a *driver substrate*, not a kernel library.
 > Each backend crate wraps the vendor driver/runtime (devices, streams,
@@ -59,6 +59,8 @@ Honest current state. **CUDA is the only backend that's production-ready today.*
 | Level Zero | Intel GPU (Arc / Flex / PVC) + NPU | ✅ compute + queue probe | ❌ bring your own SPIR-V | ❌          | ✅ `MemPool` †       | ⏳ header-pinned; needs Intel GPU | `ze_loader` from Intel compute |
 | AWS Neuron | Trainium / Inferentia              | ✅ probe + NEFF load/execute † | n/a (NEFF AOT)         | ❌                   | ❌                   | ❌ ABI-verified; needs trn/inf | `libnrt` (Neuron SDK 2.x)  |
 | FPGA       | AMD/Xilinx Alveo / Versal          | ⚠️ XRT probe     | n/a (AOT bitstream)    | ❌                   | ❌                   | ❌ needs XRT + card | `libxrt_core` (XRT 2.x)         |
+| Core ML    | Apple Neural Engine (+ CPU / GPU)  | ✅ device list + `.mlmodelc` load / predict | n/a (AOT model) | ❌          | ❌                   | ⏳ wired into macOS CI; ANE needs an Apple device | macOS 14+ / iOS 17+ |
+| NNAPI      | Android NPUs / DSPs (Samsung Exynos, Google Tensor, Qualcomm) | ✅ device list + raw model / compile / execute | n/a (NNAPI compiles graphs) | ❌ | ❌ | ✅ Android 16 emulator; NPU needs a phone | Android 10+ (API 29) |
 
 Legend:
 - ✅ shipped and exercised against a real device (or the closest equivalent — Vulkan ICD probe, WGSL compile, etc.)
@@ -68,13 +70,24 @@ Legend:
 - n/a not meaningful for this backend (e.g. Metal Shading Language compile happens offline by design)
 - † implemented in code and unit-tested for what a host without the target hardware can check, but **not yet live-tested**. For ROCm: hipBLASLt ships no kernels for the gfx1036 iGPU it was tested on (it needs RDNA3+ or Instinct), and MIOpen needs ROCm on Linux.
 
-Every backend is loaded via `libloading` at first use — the workspace builds on any host, with or without the vendor SDK. Missing runtimes surface as typed `NotAvailable` errors, not link failures.
+Every vendor runtime is loaded via `libloading` at first use — the workspace builds on any host, with or without the vendor SDK. Missing runtimes surface as typed `NotAvailable` errors, not link failures. The exception is Apple's system frameworks: on Apple targets the Metal and Core ML backends link `Metal.framework` and `CoreML.framework`, which ship with every macOS and iOS install.
 
 If you're shopping for "drop-in cudarc replacement", use the CUDA backend; that's the whole point of the project today. If you need ROCm/Metal/Vulkan/QNN parity with the CUDA backend's posture, [`STATUS.md`](docs/backends/STATUS.md) lists what remains per backend — none of the non-CUDA backends are at production-ready quality yet, and most need their target hardware in CI to validate further work.
 
 **Hardware validation in CI.** GitHub-hosted runners provide CPUs and real Macs and nothing else, so the live paths split three ways: **Metal runs live for free** on GitHub's macOS runners (a dedicated CI job dispatches a real `ComputeDevice` round-trip on the runner's GPU); **ROCm, Intel GPU, and FPGA** each have a wired [self-hosted-runner lane](.github/workflows/hardware.yml) that validates them the moment you register the hardware; and **TPU / Neuron / Gaudi** need a cloud instance or bespoke host GitHub cannot offer. The full breakdown, with runner-registration steps, is in [`docs/backends/CI-HARDWARE.md`](docs/backends/CI-HARDWARE.md).
 
 Per-backend build prerequisites and runtime environment variables live in [`docs/backends/`](docs/backends/).
+
+**Mobile SoCs.** Phone and tablet GPUs go through Vulkan and Metal; their NPUs through Core ML and NNAPI:
+
+| SoC | GPU | NPU |
+| --- | --- | --- |
+| Apple A / M series | Metal | Core ML (Neural Engine) |
+| Samsung Exynos (Xclipse or Mali) | Vulkan | NNAPI |
+| Qualcomm Snapdragon | Vulkan (Adreno) | QNN (Hexagon) or NNAPI |
+| Google Tensor | Vulkan | NNAPI (Tensor TPU) |
+
+CI runs clippy for the iOS, Android and aarch64 Linux targets on every push. What has run on which device is in [`docs/backends/mobile.md`](docs/backends/mobile.md).
 
 ## Cross-vendor compute — one trait, five drivers
 
@@ -177,6 +190,8 @@ crates/
   ironaccelerator-levelzero/  # Intel oneAPI / Level Zero
   ironaccelerator-neuron/     # AWS Trainium / Inferentia
   ironaccelerator-fpga/       # AMD/Xilinx FPGA (XRT) — probe/enumerate scaffold
+  ironaccelerator-coreml/     # Apple Neural Engine / CPU / GPU via Core ML
+  ironaccelerator-nnapi/      # Android NPUs / DSPs via NNAPI
 ```
 
 For CUDA users the only two crates that matter are `ironaccelerator-cuda` (safe wrappers + `cudarc_compat`) and `ironaccelerator-cuda-sys` (raw FFI re-exported as `ironaccelerator_cuda::sys`).
@@ -408,9 +423,13 @@ The full per-backend list is in [`ROADMAP.md`](ROADMAP.md).
 
 ## Security
 
-- **No build-time code execution.** No `build.rs` in any crate; every vendor
-  runtime is loaded via `libloading` at first use, so there is no compile-time
-  link to a closed-source artifact and no install-time script.
+- **No build scripts of our own.** No crate in this workspace has a
+  `build.rs`. (Dependencies still run code at build time: `serde_derive` is a
+  proc macro, and `objc2`, used on Apple targets, has a build script.) Every
+  vendor runtime is loaded via `libloading` at first use, so nothing links a
+  vendor SDK at build time. The exception is Apple targets, where the Metal
+  and Core ML backends link the OS's own `Metal.framework` and
+  `CoreML.framework`.
 - **Dependency scanning.** `cargo audit` (RustSec advisory DB) runs on every
   push and PR, and again in the `cargo audit` CI job. Current state: **no
   vulnerability advisories**; the one open item is `paste` (RUSTSEC-2024-0436,

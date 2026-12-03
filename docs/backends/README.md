@@ -18,6 +18,11 @@ reports `BackendUnavailable` at runtime.
 | TPU (PJRT)     | [`tpu.md`](tpu.md)       |
 | Level Zero     | [`levelzero.md`](levelzero.md) |
 | AWS Neuron     | [`neuron.md`](neuron.md) |
+| Core ML (Apple Neural Engine) | [`coreml.md`](coreml.md) |
+| NNAPI (Android NPUs) | [`nnapi.md`](nnapi.md) |
+
+Which of these reach each mobile SoC (Apple, Samsung Exynos, Snapdragon,
+Google Tensor): [`mobile.md`](mobile.md).
 
 ## Feature flag convention
 

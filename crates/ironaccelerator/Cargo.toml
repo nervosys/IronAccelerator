@@ -27,6 +27,8 @@ ironaccelerator-tpu       = { workspace = true, optional = true }
 ironaccelerator-levelzero = { workspace = true, optional = true }
 ironaccelerator-neuron    = { workspace = true, optional = true }
 ironaccelerator-fpga      = { workspace = true, optional = true }
+ironaccelerator-coreml    = { workspace = true, optional = true }
+ironaccelerator-nnapi     = { workspace = true, optional = true }
 parking_lot = { workspace = true }
 once_cell   = { workspace = true }
 
@@ -44,5 +46,7 @@ tpu       = ["dep:ironaccelerator-tpu"]
 levelzero = ["dep:ironaccelerator-levelzero"]
 neuron    = ["dep:ironaccelerator-neuron"]
 fpga      = ["dep:ironaccelerator-fpga"]
+coreml    = ["dep:ironaccelerator-coreml"]
+nnapi     = ["dep:ironaccelerator-nnapi"]
 all       = ["cuda", "rocm", "metal", "qnn", "vulkan", "opengl", "dx12",
-             "webgpu", "tpu", "levelzero", "neuron", "fpga"]
+             "webgpu", "tpu", "levelzero", "neuron", "fpga", "coreml", "nnapi"]

@@ -36,6 +36,10 @@ pub enum Vendor {
     Google,
     /// AWS (Trainium / Inferentia).
     Aws,
+    /// Arm (Mali / Immortalis GPUs). Vulkan vendor ID `0x13B5`.
+    Arm,
+    /// Samsung (Exynos Xclipse GPUs and NPUs). PCI-SIG vendor ID `0x144D`.
+    Samsung,
     /// Any vendor not listed above.
     Other,
 }

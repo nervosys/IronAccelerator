@@ -339,7 +339,7 @@ pub fn compile(src: &str, arch: &str, opts: &CompileOptions) -> Result<Vec<u8>> 
         }
         let mut buf = vec![0u8; sz.max(1)];
         unsafe {
-            let _ = (n.nvrtcGetProgramLog)(prog, buf.as_mut_ptr() as *mut i8);
+            let _ = (n.nvrtcGetProgramLog)(prog, buf.as_mut_ptr().cast());
         }
         unsafe {
             let _ = (n.nvrtcDestroyProgram)(&mut prog);
@@ -359,7 +359,7 @@ pub fn compile(src: &str, arch: &str, opts: &CompileOptions) -> Result<Vec<u8>> 
     }
     let mut ptx = vec![0u8; sz];
     unsafe {
-        (n.nvrtcGetPTX)(prog, ptx.as_mut_ptr() as *mut i8)
+        (n.nvrtcGetPTX)(prog, ptx.as_mut_ptr().cast())
             .ok()
             .map_err(|_| nvrtc_err("nvrtcGetPTX"))?;
     }

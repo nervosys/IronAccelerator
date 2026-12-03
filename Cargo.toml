@@ -17,11 +17,13 @@ members = [
     "crates/ironaccelerator-tpu",
     "crates/ironaccelerator-levelzero",
     "crates/ironaccelerator-neuron",
+    "crates/ironaccelerator-coreml",
+    "crates/ironaccelerator-nnapi",
     "crates/ironaccelerator-fpga",
 ]
 
 [workspace.package]
-version = "3.2.2"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-or-later"
@@ -33,22 +35,24 @@ keywords = ["cuda", "rocm", "gpu", "cudarc", "accelerator"]
 categories = ["api-bindings", "hardware-support", "science"]
 
 [workspace.dependencies]
-ironaccelerator-core      = { path = "crates/ironaccelerator-core",     version = "3.2.2" }
-ironaccelerator-cuda      = { path = "crates/ironaccelerator-cuda",     version = "3.2.2" }
-ironaccelerator-cuda-sys  = { path = "crates/ironaccelerator-cuda-sys", version = "3.2.2" }
-ironaccelerator-rocm      = { path = "crates/ironaccelerator-rocm",     version = "3.2.2" }
-ironaccelerator-rocm-sys  = { path = "crates/ironaccelerator-rocm-sys", version = "3.2.2" }
-ironaccelerator-metal     = { path = "crates/ironaccelerator-metal",    version = "3.2.2" }
-ironaccelerator-qnn       = { path = "crates/ironaccelerator-qnn",      version = "3.2.2" }
-ironaccelerator-qnn-sys   = { path = "crates/ironaccelerator-qnn-sys",  version = "3.2.2" }
-ironaccelerator-vulkan    = { path = "crates/ironaccelerator-vulkan",   version = "3.2.2" }
-ironaccelerator-opengl    = { path = "crates/ironaccelerator-opengl",   version = "3.2.2" }
-ironaccelerator-dx12      = { path = "crates/ironaccelerator-dx12",     version = "3.2.2" }
-ironaccelerator-webgpu    = { path = "crates/ironaccelerator-webgpu",   version = "3.2.2" }
-ironaccelerator-tpu       = { path = "crates/ironaccelerator-tpu",      version = "3.2.2" }
-ironaccelerator-levelzero = { path = "crates/ironaccelerator-levelzero", version = "3.2.2" }
-ironaccelerator-neuron    = { path = "crates/ironaccelerator-neuron",   version = "3.2.2" }
-ironaccelerator-fpga      = { path = "crates/ironaccelerator-fpga",     version = "3.2.2" }
+ironaccelerator-core      = { path = "crates/ironaccelerator-core",     version = "3.3.0" }
+ironaccelerator-cuda      = { path = "crates/ironaccelerator-cuda",     version = "3.3.0" }
+ironaccelerator-cuda-sys  = { path = "crates/ironaccelerator-cuda-sys", version = "3.3.0" }
+ironaccelerator-rocm      = { path = "crates/ironaccelerator-rocm",     version = "3.3.0" }
+ironaccelerator-rocm-sys  = { path = "crates/ironaccelerator-rocm-sys", version = "3.3.0" }
+ironaccelerator-metal     = { path = "crates/ironaccelerator-metal",    version = "3.3.0" }
+ironaccelerator-qnn       = { path = "crates/ironaccelerator-qnn",      version = "3.3.0" }
+ironaccelerator-qnn-sys   = { path = "crates/ironaccelerator-qnn-sys",  version = "3.3.0" }
+ironaccelerator-vulkan    = { path = "crates/ironaccelerator-vulkan",   version = "3.3.0" }
+ironaccelerator-opengl    = { path = "crates/ironaccelerator-opengl",   version = "3.3.0" }
+ironaccelerator-dx12      = { path = "crates/ironaccelerator-dx12",     version = "3.3.0" }
+ironaccelerator-webgpu    = { path = "crates/ironaccelerator-webgpu",   version = "3.3.0" }
+ironaccelerator-tpu       = { path = "crates/ironaccelerator-tpu",      version = "3.3.0" }
+ironaccelerator-levelzero = { path = "crates/ironaccelerator-levelzero", version = "3.3.0" }
+ironaccelerator-neuron    = { path = "crates/ironaccelerator-neuron",   version = "3.3.0" }
+ironaccelerator-coreml    = { path = "crates/ironaccelerator-coreml",   version = "3.3.0" }
+ironaccelerator-nnapi     = { path = "crates/ironaccelerator-nnapi",    version = "3.3.0" }
+ironaccelerator-fpga      = { path = "crates/ironaccelerator-fpga",     version = "3.3.0" }
 
 half      = { version = "2", default-features = false, features = ["num-traits"] }
 bitflags  = "2"

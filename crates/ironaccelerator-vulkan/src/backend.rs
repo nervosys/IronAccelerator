@@ -84,14 +84,7 @@ fn flags_for(pd: &crate::drv::PhysicalDevice) -> CapabilityFlags {
 fn describe(pd: crate::drv::PhysicalDevice) -> DeviceDescriptor {
     use ash::vk;
 
-    let vendor = match pd.vendor_id {
-        0x10DE => Vendor::Nvidia,
-        0x1002 | 0x1022 => Vendor::Amd,
-        0x8086 => Vendor::Intel,
-        0x106B => Vendor::Apple,
-        0x5143 => Vendor::Qualcomm,
-        _ => Vendor::Other,
-    };
+    let vendor = vendor_from_id(pd.vendor_id);
 
     let tier = match (pd.device_type, vendor) {
         (vk::PhysicalDeviceType::DISCRETE_GPU, _) => ComputeTier::Consumer,
@@ -125,5 +118,39 @@ fn describe(pd: crate::drv::PhysicalDevice) -> DeviceDescriptor {
             fp8_tflops: None,
             mem_bandwidth_gbs: None,
         },
+    }
+}
+
+/// Map `VkPhysicalDeviceProperties::vendorID` to a [`Vendor`]. PCI vendors
+/// use their PCI-SIG ID; Arm (`0x13B5`) and Qualcomm (`0x5143`) use theirs
+/// too even though their GPUs are not PCI devices. Samsung's Xclipse GPUs
+/// (AMD RDNA licensees) report Samsung's ID, `0x144D`.
+#[cfg(not(target_arch = "wasm32"))]
+fn vendor_from_id(id: u32) -> Vendor {
+    match id {
+        0x10DE => Vendor::Nvidia,
+        0x1002 | 0x1022 => Vendor::Amd,
+        0x8086 => Vendor::Intel,
+        0x106B => Vendor::Apple,
+        0x5143 => Vendor::Qualcomm,
+        0x13B5 => Vendor::Arm,
+        0x144D => Vendor::Samsung,
+        _ => Vendor::Other,
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod vendor_tests {
+    use super::*;
+
+    #[test]
+    fn vendor_ids_map_to_vendors() {
+        assert_eq!(vendor_from_id(0x10DE), Vendor::Nvidia);
+        assert_eq!(vendor_from_id(0x1002), Vendor::Amd);
+        assert_eq!(vendor_from_id(0x13B5), Vendor::Arm);
+        assert_eq!(vendor_from_id(0x144D), Vendor::Samsung);
+        assert_eq!(vendor_from_id(0x5143), Vendor::Qualcomm);
+        assert_eq!(vendor_from_id(0x106B), Vendor::Apple);
+        assert_eq!(vendor_from_id(0x1010), Vendor::Other);
     }
 }

@@ -131,7 +131,7 @@ not runtime endpoint compromise. Techniques considered:
 
 | Technique                                | ID        | Disposition                                                                                                                                                                                                                                                          |
 | ---------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Supply Chain Compromise                  | T1195     | Mitigated. **No `build.rs` in any crate** — zero install/compile-time code execution. `Cargo.lock` pinned; transitive deps reviewed via `cargo audit` in CI. All vendor SDKs loaded via `libloading` at run time — no compile-time link to closed-source artifacts. |
+| Supply Chain Compromise                  | T1195     | Mitigated. **No `build.rs` in any workspace crate.** Dependencies do run build-time code (`serde_derive` proc macro; `objc2` build script on Apple targets). `Cargo.lock` pinned; transitive deps reviewed via `cargo audit` in CI. All vendor SDKs loaded via `libloading` at run time; the only compile-time links are Apple's OS frameworks (`Metal.framework`, `CoreML.framework`) on Apple targets. |
 | CI Poisoning — self-hosted runner abuse  | T1195.002 | Mitigated. The self-hosted-runner workflow (`.github/workflows/hardware.yml`, for the AMD/Intel/FPGA lanes) triggers on **`workflow_dispatch` only** — never on `pull_request`. A fork PR therefore cannot run attacker-controlled code on registered hardware, which is the standard self-hosted-runner compromise path. The hosted-runner CI (`ci.yml`) uses only ephemeral GitHub-hosted runners. |
 | Exfiltration / C2 over app protocol      | T1041 / T1071 | Mitigated. **No network code in any shipped crate** — no `reqwest`/`hyper`/`ureq`/`std::net`/socket symbols. The proposed telemetry exporter was rejected and the transient commit reverted (`91f966e`).                                                        |
 | Unsecured Credentials                    | T1552     | Mitigated. Tree-wide scan for bearer tokens / API keys / password literals: **0 hits**. No credential, `.env`, `.pem`, or key files tracked in git.                                                                                                                 |
@@ -160,6 +160,7 @@ directly, so no traversal):
 | `IRON_CUDA_PTX_CACHE_DIR`    | `ironaccelerator-cuda`     | Override PTX cache root                          |
 | `NEURON_INSTANCE_TYPE`       | `ironaccelerator-neuron`   | AWS Neuron generation detection override         |
 | `AWS_NEURON_VISIBLE_CORES`   | `ironaccelerator-neuron`   | Core enumeration                                 |
+| `IRON_NNAPI_LIBDIR`          | `ironaccelerator-nnapi`    | Extra search dir for `libneuralnetworks.so`      |
 
 ---
 

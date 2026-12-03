@@ -93,12 +93,15 @@ impl Backend for MetalBackend {
 
 /// Capability bits + compute tier for a given Apple GPU family ordinal.
 /// Family 9 is M3/M4, 8 is M2, 7 is M1/A14+, 6 is A13.
+///
+/// No `ANE` bit: the Neural Engine is a separate device, not part of the
+/// GPU, and Metal cannot reach it. The Core ML backend
+/// (`ironaccelerator-coreml`) reports it, from Core ML's own device list.
 #[cfg(target_vendor = "apple")]
 fn capability_for(family: u32) -> (CapabilityFlags, ComputeTier) {
     let base = CapabilityFlags::FP32
         | CapabilityFlags::FP16
         | CapabilityFlags::UNIFIED_MEMORY
-        | CapabilityFlags::ANE
         | CapabilityFlags::MULTI_STREAM;
     match family {
         9 | 8 => (

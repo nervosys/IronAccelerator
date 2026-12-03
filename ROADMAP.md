@@ -29,14 +29,17 @@ The shape in one paragraph: **CUDA** is the complete driver substrate and the
 reference target (including P2P readiness diagnostics and peer bandwidth
 probing). **ROCm** matches the CUDA driver-substrate shape in code (three-tier
 `MemPool`, `hip_compat`, HIPRTC in-memory + on-disk cache, hipBLAS / hipBLASLt,
-and MIOpen handle plumbing; live execution awaits an AMD runner). **Vulkan,
+and MIOpen handle plumbing; live on an AMD iGPU except hipBLASLt and MIOpen). **Vulkan,
 D3D12, OpenGL, Metal, and Level Zero** implement the unified `ComputeDevice`
 submission trait — with `MemPool` across D3D12, Vulkan, Metal (`MTLHeap`), and
 Level Zero, plus D3D12 descriptor heaps and async fence submission. **QNN, TPU
 (PJRT), Neuron, and FPGA** cover their AOT runtimes with header-pinned FFI
 bindings (PJRT C-API client/compile/execute, QNN device-optional contexts and
 binary serialization, Neuron NEFF load/execute + Trn2 FP8 path, XRT FPGA
-enumeration).
+enumeration). **Core ML and NNAPI** reach phone NPUs — the Apple Neural
+Engine and Android accelerators such as the Samsung Exynos NPU — and phone
+GPUs go through Vulkan and Metal (see
+[`docs/backends/mobile.md`](docs/backends/mobile.md)).
 
 Workspace: `cargo build --workspace --features ironaccelerator/all` clean;
 `cargo test --workspace --all-features` green (114 passed, 7 `#[ignore]`d for
@@ -54,8 +57,9 @@ hardware-gated validation lanes that require the target vendor silicon.
 ### Cross-backend plumbing
 
 - [x] Umbrella `ironaccelerator::init()` registers every compiled-in
-      backend (cuda / rocm / metal / qnn / vulkan / opengl / webgpu /
-      tpu / levelzero / neuron).
+      backend (rocm / metal / qnn / vulkan / opengl / dx12 / webgpu /
+      tpu / levelzero / neuron / fpga / coreml / nnapi; CUDA has no
+      `Backend` impl by design).
 - [x] Feature flags on the umbrella crate for every backend + `all`.
 - [x] `BackendRegistry::describe_all()` — one-shot enumerate across
       every available backend.
@@ -231,6 +235,21 @@ The closest follower to CUDA, and the largest open gap in the workspace.
 > `ComputeDevice` impl to write; capability is bitstream-defined rather
 > than silicon-defined and is reported empty.
 
+### Mobile SoCs (Core ML, NNAPI, phone GPUs)
+
+- [x] Core ML: device list with the Neural Engine and its core count;
+      `.mlmodelc` compile / load / predict (`ironaccelerator-coreml`).
+- [x] NNAPI: device list and the raw model / compile / execute API
+      (`ironaccelerator-nnapi`), header-pinned to NDK r27c and run on the
+      Android 16 emulator.
+- [x] Arm (Mali) and Samsung (Xclipse) GPU vendor IDs in Vulkan and OpenGL.
+- [x] CI clippy checks for `aarch64-apple-ios`, `aarch64-linux-android`
+      and `aarch64-unknown-linux-gnu`.
+- [ ] Confirm Neural Engine placement on an iPhone, iPad or bare-metal Mac.
+- [ ] Run NNAPI on a real NPU: a Samsung Exynos phone, a Pixel (Tensor TPU).
+- [ ] Vulkan compute on a phone GPU (Xclipse, Mali, Adreno), and confirm
+      the Xclipse vendor ID (`0x144D`) from a `vulkaninfo` dump.
+
 ### Moved out of scope
 
 Shipped in 1.0/1.1, removed from IronAccelerator in the driver-substrate
@@ -298,6 +317,16 @@ FlashAttention variants, Triton-style JIT, MLX kernels) belong to IronWorks.
 ---
 
 ## Shipped
+
+### 3.3.0 — 2026-12-03
+
+- Mobile SoCs. New `ironaccelerator-coreml` (Apple Neural Engine, CPU and
+  GPU through Core ML) and `ironaccelerator-nnapi` (Android NPUs such as the
+  Samsung Exynos NPU and Google Tensor TPU) backends; Arm and Samsung GPU
+  vendors in Vulkan and OpenGL; CI clippy checks for iOS, Android and
+  aarch64 Linux. The aarch64 check found the CUDA crate did not compile for
+  Jetson / Grace (`c_char` signedness), now fixed. Metal no longer claims
+  the Neural Engine.
 
 ### 3.2.2 — 2026-12-02
 

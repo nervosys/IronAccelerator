@@ -1,7 +1,7 @@
 # Backend hardware support — honest status
 
 This doc tracks what each backend crate actually supplies, what's tested
-against a live device, and what's still scaffold, as of **3.2.2**. The CUDA
+against a live device, and what's still scaffold, as of **3.3.0**. The CUDA
 crate is the reference target; "parity with CUDA" below means matching the same
 driver-substrate surface shape (Device / Stream / Event / DeviceBuf / Module /
 Function / kernel compile / memcpy / library handles).
@@ -31,6 +31,8 @@ without the other:
 | **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ✅ binding tests in headless Chrome (CI) | ❌        | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
 | **AWS Neuron**     | ✅ `libnrt` probe + NEFF load/execute † | ❌ | n/a             | n/a (NEFF is AOT)           | ❌ ABI-verified; needs trn/inf | ❌                 | ❌                 |
+| **Core ML**        | ✅ device list (CPU / GPU / Neural Engine + cores) + `.mlmodelc` compile / load / predict | ❌ (AOT model) | n/a | n/a (models are AOT) | ⏳ wired into macOS CI; ANE needs an Apple device | ❌ | ❌ |
+| **NNAPI**          | ✅ device list + raw model / compile / execute (header-pinned) | ❌ (AOT graph) | n/a | n/a (NNAPI compiles graphs) | ✅ Android 16 emulator; NPU needs a phone | ❌ | ❌ |
 | **FPGA**           | ⚠️ XRT `xclProbe`      | ❌ (AOT bitstream) | n/a                 | n/a (bitstream is AOT)      | ❌ needs XRT + card            | ❌                   | ❌                 |
 
 ✅ = shipped and exercised against a real device (or the closest equivalent)
@@ -307,6 +309,49 @@ neither fits the `ComputeDevice` shader-dispatch model.
   2.20.22.0 packages and documented for Trn2 FP8 in `docs/backends/neuron.md`.
   Needs a trn/inf instance for live execution.
 
+### Core ML (Apple Neural Engine)
+
+Status: **device list and model execution implemented; live run wired into
+macOS CI.** Does not implement `ComputeDevice` (Core ML runs AOT models).
+
+- `crates/ironaccelerator-coreml/src/{model,imp,backend}.rs` — the compute
+  devices Core ML can use (`+[MLModel availableComputeDevices]`, macOS 14 /
+  iOS 17), with the Neural Engine's core count; `compile_model`
+  (`.mlmodel` / `.mlpackage` → `.mlmodelc`); `Model::load` with a
+  `ComputeUnits` set; the model's input / output signature; and `predict`
+  over row-major multi-array bytes. Bound through `objc2-core-ml`'s
+  generated bindings, so clippy for `aarch64-apple-darwin` / `-ios` checks
+  every selector and type.
+- The Neural Engine is reported here, not by Metal: Metal descriptors no
+  longer carry `CapabilityFlags::ANE`, which they claimed before 3.3.0
+  without probing for it.
+- `tests/coreml_live.rs` runs in the `metal-live` CI job against a model CI
+  builds with coremltools. Whether GitHub's VM exposes a Neural Engine is up
+  to the VM; ANE placement needs an iPhone, iPad or bare-metal Mac.
+
+See [`coreml.md`](coreml.md).
+
+### NNAPI (Android NPUs)
+
+Status: **device list and raw graph execution implemented and run on the
+Android emulator.** Does not implement `ComputeDevice`.
+
+- `crates/ironaccelerator-nnapi/src/{sys,drv,backend}.rs` — `libneuralnetworks.so`
+  loaded at run time (API 29+ required, API 30–31 functions optional);
+  device list (name, version, type, feature level); `Model` /
+  `Compilation` / `Execution` over the raw operand + `OperationCode` API,
+  including compilation for an explicit device set and
+  `getSupportedOperationsForDevices`.
+- `tests/header_values.rs` pins all 106 operation codes, the other code
+  enums and the `ANeuralNetworksOperandType` layout to NDK r27c.
+- `tests/nnapi_live.rs` passes on the Android 16 x86_64 emulator: four
+  devices at feature level 8, an `ADD` graph correct on the three that
+  support it. The emulator's drivers are CPU samples; a real NPU (Samsung
+  Exynos, Google Tensor, Qualcomm) needs a phone.
+
+This is the route to the Samsung Exynos NPU, which has no public native C
+API. See [`nnapi.md`](nnapi.md) and [`mobile.md`](mobile.md).
+
 ### FPGA (XRT)
 
 Status: **probe/enumerate scaffold.** Does not implement `ComputeDevice`.
@@ -353,11 +398,12 @@ fundamentally need their target hardware.
 ## Summary
 
 Use CUDA today — it's the production backend. Five backends (Vulkan, D3D12,
-OpenGL, Metal, Level Zero) now share the unified `ComputeDevice` compute-
-submission trait, three of them (Vulkan, D3D12, OpenGL) verified on real
-hardware. ROCm has a real driver substrate plus HIPRTC runtime compile and a
-`MemPool` shared tier, but no compat surface and no live run yet. QNN is an
-AOT-graph scaffold; WebGPU is browser-bound; TPU is probe-only; Neuron has
-untested NEFF load/execute. Every backend loads its vendor runtime via
+OpenGL, Metal, Level Zero) share the unified `ComputeDevice` compute-
+submission trait; Vulkan, D3D12, OpenGL and Metal have run it on real
+hardware. ROCm has the full driver substrate, `hip_compat` and the three-tier
+`MemPool`, live on an AMD iGPU except hipBLASLt and MIOpen. QNN is an
+AOT-graph substrate validated on its CPU provider; NNAPI runs on the Android
+emulator; Core ML is wired into macOS CI; WebGPU is browser-bound; TPU and
+Neuron have untested execute paths. Every backend loads its vendor runtime via
 `libloading` at first use, so the workspace builds on any host and surfaces
 missing runtimes as typed `NotAvailable` errors rather than link failures.

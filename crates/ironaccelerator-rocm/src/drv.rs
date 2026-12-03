@@ -222,7 +222,10 @@ impl Device {
             )?;
         }
         let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-        let bytes: Vec<u8> = buf[..end].iter().map(|&b| b as u8).collect();
+        let bytes: Vec<u8> = buf[..end]
+            .iter()
+            .map(|&b| u8::from_ne_bytes(b.to_ne_bytes()))
+            .collect();
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 

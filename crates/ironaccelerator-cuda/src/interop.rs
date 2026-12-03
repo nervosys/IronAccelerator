@@ -147,7 +147,7 @@ pub struct IpcMemHandle(pub sys::CUipcMemHandle);
 impl IpcMemHandle {
     /// The handle's bytes.
     pub fn to_bytes(&self) -> [u8; sys::CU_IPC_HANDLE_SIZE] {
-        self.0.reserved.map(|b| b as u8)
+        self.0.reserved.map(|b| u8::from_ne_bytes(b.to_ne_bytes()))
     }
     /// Rebuild a handle from bytes produced by [`to_bytes`](Self::to_bytes).
     pub fn from_bytes(bytes: [u8; sys::CU_IPC_HANDLE_SIZE]) -> Self {
@@ -226,7 +226,7 @@ pub struct IpcEventHandle(pub sys::CUipcEventHandle);
 impl IpcEventHandle {
     /// The handle's bytes.
     pub fn to_bytes(&self) -> [u8; sys::CU_IPC_HANDLE_SIZE] {
-        self.0.reserved.map(|b| b as u8)
+        self.0.reserved.map(|b| u8::from_ne_bytes(b.to_ne_bytes()))
     }
     /// Rebuild a handle from bytes produced by [`to_bytes`](Self::to_bytes).
     pub fn from_bytes(bytes: [u8; sys::CU_IPC_HANDLE_SIZE]) -> Self {
