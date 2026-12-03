@@ -296,6 +296,13 @@ FlashAttention variants, Triton-style JIT, MLX kernels) belong to IronWorks.
 
 ## Shipped
 
+### 3.2.1 — 2026-12-02
+
+- ROCm runs on AMD hardware for the first time: `tests/rocm_runtime.rs`
+  passes on a Radeon iGPU (gfx1036) with only the driver's HIP runtime. The
+  ROCm loader now finds HIP SDK / ROCm installs through `HIP_PATH` /
+  `ROCM_PATH` and resolves Windows DLL dependencies beside the library.
+
 ### 3.2.0 — 2026-12-02
 
 - ROCm three-tier lock-free `MemPool`, `hip_compat`, persistent on-disk HIPRTC

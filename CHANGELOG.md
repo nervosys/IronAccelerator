@@ -6,6 +6,8 @@ All notable changes to **IronAccelerator** are documented here. Format follows
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-02
+
 ### Added
 
 - **rocm:** `tests/rocm_runtime.rs`, a live test of the compiler-free HIP

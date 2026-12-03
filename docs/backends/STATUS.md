@@ -1,7 +1,7 @@
 # Backend hardware support — honest status
 
 This doc tracks what each backend crate actually supplies, what's tested
-against a live device, and what's still scaffold, as of **3.2.0**. The CUDA
+against a live device, and what's still scaffold, as of **3.2.1**. The CUDA
 crate is the reference target; "parity with CUDA" below means matching the same
 driver-substrate surface shape (Device / Stream / Event / DeviceBuf / Module /
 Function / kernel compile / memcpy / library handles).
