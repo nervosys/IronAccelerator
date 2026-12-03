@@ -381,9 +381,21 @@ cargo build --release
 
 # Just the CUDA backend
 cargo build --release -p ironaccelerator-cuda
+
+# iOS: Metal GPU + Core ML (Neural Engine)
+cargo build --release --target aarch64-apple-ios -p ironaccelerator --no-default-features --features metal,coreml
+
+# Android: Vulkan GPU + NNAPI (Exynos / Tensor NPUs), QNN for Hexagon
+cargo build --release --target aarch64-linux-android -p ironaccelerator --no-default-features --features vulkan,nnapi,qnn
 ```
 
-If the driver lives somewhere non-standard, set `IRON_CUDA_LIBDIR` to prepend a search path before the platform default. ROCm looks in `IRON_ROCM_LIBDIR`, then the `HIP_PATH` / `ROCM_PATH` install, then the system path, so every HIP library comes from one install (details in [`docs/backends/rocm.md`](docs/backends/rocm.md)).
+The `coreml` and `nnapi` features are off by default. On Apple targets the
+Metal and Core ML backends link the OS frameworks (no Xcode SDK beyond the
+standard one); NNAPI loads `libneuralnetworks.so` at run time. The library
+builds for Android without the NDK; linking an executable or test binary
+needs the NDK's linker (`CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER`).
+
+If the driver lives somewhere non-standard, set `IRON_CUDA_LIBDIR` to prepend a search path before the platform default. ROCm looks in `IRON_ROCM_LIBDIR`, then the `HIP_PATH` / `ROCM_PATH` install, then the system path, so every HIP library comes from one install (details in [`docs/backends/rocm.md`](docs/backends/rocm.md)). NNAPI tries `IRON_NNAPI_LIBDIR` before the system loader.
 
 ## Roadmap
 
@@ -413,11 +425,17 @@ Driver-substrate work only — kernels, planners, and workload abstractions belo
 - [x] QNN v2 FFI + safe wrappers (`Backend` / `Context` / `Graph`), validated
       against the QNN CPU provider.
 - [x] Level Zero COMPUTE queue-group probe.
+- [x] Mobile SoCs (3.3.0): Core ML (`ironaccelerator-coreml`) for the Apple
+      Neural Engine, run on GitHub's macOS runner (CPU and GPU); NNAPI
+      (`ironaccelerator-nnapi`) for Android NPUs such as the Samsung Exynos
+      NPU, run on the Android 16 emulator; Arm and Samsung GPU vendor IDs in
+      Vulkan and OpenGL.
 - [ ] Run hipBLASLt and MIOpen on hardware (RDNA3+ or Instinct, under Linux
       ROCm).
 - [ ] Live runs on the remaining targets: Intel GPU / Meteor Lake NPU (Level
-      Zero), a Hexagon HTP device (QNN), TPU, Trainium / Inferentia, and an
-      Alveo / Versal card.
+      Zero), a Hexagon HTP device (QNN), TPU, Trainium / Inferentia, an
+      Alveo / Versal card, the Apple Neural Engine (iPhone, iPad or
+      bare-metal Mac), and a phone NPU and GPU (Samsung Exynos, Pixel).
 
 The full per-backend list is in [`ROADMAP.md`](ROADMAP.md).
 
