@@ -109,10 +109,21 @@ jobs:
       - run: cargo build -p ironaccelerator-webgpu --target wasm32-unknown-unknown
       - run: cargo build -p ironaccelerator-core --target wasm32-unknown-unknown
       - run: cargo build -p ironaccelerator-core --target wasm32-unknown-unknown --no-default-features
-      # Compile the binding tests for wasm32 too. Executing them needs a
-      # headless browser (`wasm-pack test --headless --chrome`); compiling is
-      # what keeps the `wasm-bindgen-test` harness from bit-rotting.
-      - run: cargo test -p ironaccelerator-webgpu --target wasm32-unknown-unknown --no-run
+      # Run the binding tests in headless Chrome, the target they exist for.
+      # The runner must match the locked `wasm-bindgen` version exactly; the
+      # hosted image ships Chrome with a matching chromedriver
+      # (`$CHROMEWEBDRIVER`), which also makes the runner pick Chrome.
+      - name: Install wasm-bindgen-test-runner (locked version)
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+                | jq -r '.packages[] | select(.name=="wasm-bindgen") | .version')
+          if [ "$(wasm-bindgen-test-runner --version 2>/dev/null)" != "wasm-bindgen-test-runner $v" ]; then
+            cargo install wasm-bindgen-cli --version "$v" --locked
+          fi
+      - name: webgpu binding tests in headless Chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test -p ironaccelerator-webgpu --target wasm32-unknown-unknown
 
   # The GPU-bound integration tests (`Device::open`, benches) require a live
   # CUDA / ROCm runtime and are gated behind an env flag. CI only runs the

@@ -160,7 +160,7 @@ The closest follower to CUDA, and the largest open gap in the workspace.
       not before 2.0.0) and is covered by a CI job.
 - [x] Fallback (software) adapters recorded but never offered.
 - [x] WASM smoke-test harness using `wasm-bindgen-test`
-      (`tests/wasm_binding.rs`, compiled for `wasm32-unknown-unknown` in CI).
+      (`tests/wasm_binding.rs`), run in headless Chrome in CI.
 
 > The native `wgpu` path was removed in 2.0.0. On native it reached
 > nothing Vulkan / Metal / D3D12 / OpenGL do not, at the cost of 98

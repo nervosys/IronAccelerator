@@ -54,7 +54,7 @@ Honest current state. **CUDA is the only backend that's production-ready today.*
 | QNN        | Qualcomm Hexagon NPU               | ✅ AOT graph + binary cache | n/a (QNN is AOT)       | ❌                   | ❌                   | ⚠️ CPU provider; HTP needs device | QNN SDK 2.22+              |
 | OpenGL     | legacy / embedded GPU fallback     | ✅ enumerate + compute | ✅ GLSL (driver compiles) | ❌            | ❌                   | ✅ dispatch (WGL 4.3) | GL 4.3+ compute            |
 | **D3D12**  | Windows, all vendors               | ✅ compute + heaps + async | ❌ bring your own DXIL | ❌              | ✅ `MemPool`         | ✅ dispatch + heaps + pool (3 adapters) | Windows 10 1507+ |
-| WebGPU     | browser / WASM only                | ✅ host-bound adapter   | n/a (host owns device) | ❌              | ❌                   | ⏳ `wasm-bindgen-test` harness | Chrome 113+ / Safari 17.4+ |
+| WebGPU     | browser / WASM only                | ✅ host-bound adapter   | n/a (host owns device) | ❌              | ❌                   | ✅ binding tests in headless Chrome (CI) | Chrome 113+ / Safari 17.4+ |
 | TPU (PJRT) | Google TPU v4 / v5 / v6e           | ✅ PJRT C-API †  | n/a (StableHLO/HLO AOT) | ❌                  | ❌                   | ❌ needs TPU VM / plugin | PJRT plugin (`libtpu.so`)      |
 | Level Zero | Intel GPU (Arc / Flex / PVC) + NPU | ✅ compute + queue probe | ❌ bring your own SPIR-V | ❌          | ✅ `MemPool` †       | ⏳ header-pinned; needs Intel GPU | `ze_loader` from Intel compute |
 | AWS Neuron | Trainium / Inferentia              | ✅ probe + NEFF load/execute † | n/a (NEFF AOT)         | ❌                   | ❌                   | ❌ ABI-verified; needs trn/inf | `libnrt` (Neuron SDK 2.x)  |

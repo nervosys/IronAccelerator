@@ -16,6 +16,14 @@ All notable changes to **IronAccelerator** are documented here. Format follows
   the typed `LaunchArgs` marshalling that `rocm_smoke` (`launch_raw`) does
   not.
 
+### Changed
+
+- **ci:** the `wasm32` job now runs the WebGPU binding tests in headless
+  Chrome (`wasm-bindgen-test-runner` at the locked `wasm-bindgen` version,
+  the image's chromedriver) instead of only compiling them. They cover the
+  host-binding surface; `navigator.gpu` negotiation stays with the host by
+  design.
+
 ## [3.2.2] - 2026-12-02
 
 Validated with the AMD HIP SDK 7.2 on a Radeon iGPU (gfx1036). Running the

@@ -28,7 +28,7 @@ without the other:
 | **Level Zero**     | ✅ enumerate + compute + queue-group probe | ✅ | n/a          | ❌ bring your own SPIR-V    | ⏳ header-pinned; needs Intel GPU | ❌               | ✅ `MemPool` †     |
 | **ROCm**           | ✅ HIP full            | ❌              | ✅ hipBLAS (live); hipBLASLt + MIOpen † | ✅ HIPRTC + disk cache   | ✅ runtime, HIPRTC, hipBLAS on a gfx1036 iGPU; ⏳ hipBLASLt / MIOpen | ✅ `hip_compat`      | ✅ 3-tier `MemPool` |
 | **Qualcomm (QNN)** | ✅ AOT graph substrate (header-pinned) | ❌ (AOT model) | ✅ QNN v2 FFI (44 slots) | n/a (QNN graphs are AOT) | ⚠️ CPU provider validated; HTP needs device | ❌ | ❌ |
-| **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ⏳ `wasm-bindgen-test` harness | ❌                  | ❌                 |
+| **WebGPU**         | ✅ host-bound adapter  | ❌ (async, host-owned) | n/a             | n/a (host owns device)      | ✅ binding tests in headless Chrome (CI) | ❌        | ❌                 |
 | **TPU (PJRT)**     | ✅ PJRT C-API client/compile/execute † | ❌ | n/a              | n/a (StableHLO/HLO AOT)     | ❌ needs TPU VM / PJRT plugin | ❌                   | ❌                 |
 | **AWS Neuron**     | ✅ `libnrt` probe + NEFF load/execute † | ❌ | n/a             | n/a (NEFF is AOT)           | ❌ ABI-verified; needs trn/inf | ❌                 | ❌                 |
 | **FPGA**           | ⚠️ XRT `xclProbe`      | ❌ (AOT bitstream) | n/a                 | n/a (bitstream is AOT)      | ❌ needs XRT + card            | ❌                   | ❌                 |
@@ -283,8 +283,9 @@ Status: **browser/WASM host-bound adapter only.** Intentionally not on the
 `ComputeDevice` trait (see [Cross-vendor compute](#cross-vendor-compute)).
 
 Host-bound, zero native dependencies — D3D12 now covers the Windows gap the old
-`wgpu`-based native path had been reaching for. `tests/wasm_binding.rs` needs a
-browser harness to run.
+`wgpu`-based native path had been reaching for. `tests/wasm_binding.rs` runs in
+headless Chrome in CI (`wasm-bindgen-test-runner`) and covers the host-binding
+surface; the `navigator.gpu` negotiation stays with the host by design.
 
 ### TPU (PJRT) / AWS Neuron
 
